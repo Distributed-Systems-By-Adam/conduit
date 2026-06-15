@@ -15,14 +15,14 @@ const defaultShutdownTimeout = 10 * time.Second
 
 // Server is the Conduit HTTP gateway.
 type Server struct {
-	cfg    *config.Config
-	router *Router
-	proxy  *Proxy
-	http   *http.Server
-	logger *slog.Logger
+	cfg      *config.Config
+	router   *Router
+	pipeline *Pipeline
+	http     *http.Server
+	logger   *slog.Logger
 }
 
-// NewServer wires router and proxy from configuration.
+// NewServer wires router and pipeline from configuration.
 func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -33,11 +33,16 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 
+	pipeline, err := NewPipeline(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
 	server := &Server{
-		cfg:    cfg,
-		router: router,
-		proxy:  NewProxy(),
-		logger: logger,
+		cfg:      cfg,
+		router:   router,
+		pipeline: pipeline,
+		logger:   logger,
 	}
 	server.http = &http.Server{
 		Addr:    cfg.Listen,
@@ -57,8 +62,11 @@ func (server *Server) ListenAndServe() error {
 	return err
 }
 
-// Shutdown gracefully stops the HTTP server.
+// Shutdown gracefully stops the HTTP server and closes the plugin pipeline.
 func (server *Server) Shutdown(ctx context.Context) error {
+	if err := server.pipeline.Close(); err != nil {
+		server.logger.Warn("close pipeline", "error", err)
+	}
 	return server.http.Shutdown(ctx)
 }
 
@@ -75,7 +83,7 @@ func (server *Server) ServeHTTP(response http.ResponseWriter, request *http.Requ
 		"path", request.URL.Path,
 		"upstream", matched.Route.Upstream,
 	)
-	server.proxy.ServeHTTP(response, request, matched)
+	server.pipeline.Handle(response, request, matched)
 }
 
 // ShutdownTimeout returns the default graceful shutdown window.
