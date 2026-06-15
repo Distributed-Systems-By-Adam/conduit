@@ -1,4 +1,12 @@
 import type { HookInput, HookOutput } from "./types.ts";
+import {
+  createHookContext,
+  ForwardSignal,
+  RejectSignal,
+  stripApiFields,
+} from "./ctx.ts";
+import { findPlugin, loadPlugins, type LoadedPlugin } from "./loader.ts";
+import { computePatch, deepClone } from "./patch.ts";
 
 const FRAME_HEADER_SIZE = 4;
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -7,6 +15,8 @@ interface RuntimeOptions {
   socketPath: string;
   pluginsDir: string;
 }
+
+let plugins: LoadedPlugin[] = [];
 
 function parseArgs(args: string[]): RuntimeOptions {
   const options: RuntimeOptions = {
@@ -75,12 +85,53 @@ function encodeHookOutput(output: HookOutput): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-/** Phase 2 stub: acknowledge hook calls until the plugin loader is wired. */
-function handleHook(_input: HookInput): HookOutput {
-  return {
-    action: "continue",
-    ctxPatch: {},
-  };
+async function handleHook(input: HookInput): Promise<HookOutput> {
+  const plugin = findPlugin(plugins, input.pluginId);
+  if (!plugin) {
+    return { action: "continue", ctxPatch: {} };
+  }
+
+  const hookFn = plugin.module[input.hook];
+  if (typeof hookFn !== "function") {
+    return { action: "continue", ctxPatch: {} };
+  }
+
+  const baseline = deepClone(input.ctx);
+  const ctx = createHookContext(deepClone(input.ctx));
+
+  try {
+    await hookFn(ctx);
+    return buildOutput("continue", baseline, ctx);
+  } catch (error) {
+    if (error instanceof RejectSignal) {
+      return {
+        ...buildOutput("reject", baseline, ctx),
+        reject: { status: error.status, message: error.message },
+      };
+    }
+    if (error instanceof ForwardSignal) {
+      return {
+        ...buildOutput("forward", baseline, ctx),
+        forward: { target: error.target },
+      };
+    }
+
+    console.error(`plugin ${input.pluginId} ${input.hook} failed:`, error);
+    return { action: "continue", ctxPatch: {} };
+  }
+}
+
+function buildOutput(
+  action: HookOutput["action"],
+  baseline: HookInput["ctx"],
+  ctx: HookInput["ctx"],
+): HookOutput {
+  const ctxPatch = computePatch(baseline, stripApiFields(ctx));
+  const hasPatch = Object.keys(ctxPatch).length > 0;
+  if (action === "continue" && hasPatch) {
+    return { action: "modify", ctxPatch };
+  }
+  return { action, ctxPatch };
 }
 
 async function serveConnection(conn: Deno.Conn): Promise<void> {
@@ -88,7 +139,7 @@ async function serveConnection(conn: Deno.Conn): Promise<void> {
     while (true) {
       const payload = await readFrame(conn);
       const input = decodeHookInput(payload);
-      const output = handleHook(input);
+      const output = await handleHook(input);
       await writeFrame(conn, encodeHookOutput(output));
     }
   } catch (error) {
@@ -103,8 +154,10 @@ async function serveConnection(conn: Deno.Conn): Promise<void> {
 
 async function main(): Promise<void> {
   const options = parseArgs(Deno.args);
+  plugins = await loadPlugins(options.pluginsDir);
   console.log(
-    `conduit runtime listening on ${options.socketPath} (plugins: ${options.pluginsDir})`,
+    `conduit runtime listening on ${options.socketPath} ` +
+      `(plugins: ${options.pluginsDir}, loaded: ${plugins.length})`,
   );
 
   const listener = Deno.listen({

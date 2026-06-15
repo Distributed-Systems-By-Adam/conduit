@@ -138,11 +138,14 @@ func buildDenoCommand(cfg *config.Config) (*exec.Cmd, error) {
 	}
 
 	runtimeDir := filepath.Dir(entrypoint)
-	allowRead := stringsJoinUnique(runtimeDir, pluginsDir)
+	socketDir := filepath.Dir(cfg.SocketPath)
+	allowRead := stringsJoinUnique(runtimeDir, pluginsDir, socketDir)
+	allowWrite := socketDir
 
 	args := []string{
 		"run",
 		"--allow-read=" + allowRead,
+		"--allow-write=" + allowWrite,
 		"--allow-net",
 		entrypoint,
 		"--socket-path", cfg.SocketPath,

@@ -1,0 +1,5 @@
+{
+  "deno.enable": true,
+  "deno.enablePaths": ["runtime"],
+  "deno.disablePaths": ["cmd", "internal"]
+}
