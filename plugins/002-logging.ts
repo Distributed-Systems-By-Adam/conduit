@@ -1,59 +1,57 @@
+/**
+ * Example: observe the request lifecycle across hooks.
+ *
+ * Runs after `001-auth.ts`, so ctx.user is already populated on success.
+ *
+ * Hook order for every request:
+ *   1. beforeRequest  (all plugins, in filename order)
+ *   2. upstream proxy
+ *   3. afterResponse  (all plugins, in filename order)
+ *
+ * onError runs only when a hook in *this* plugin throws unexpectedly.
+ * ctx.reject() is intentional control flow, not an error.
+ */
+
 import type { GatewayContext } from "../runtime/types.ts";
 
-const START_TIME_KEY = "requestStartTimeMs";
+const STARTED_AT_MS = "startedAtMs";
 
-function readRequestMethod(ctx: GatewayContext): string {
-  const request = ctx.request as Record<string, unknown> | undefined;
-  const method = request?.method;
-  return typeof method === "string" ? method : "UNKNOWN";
-}
-
-function readRequestPath(ctx: GatewayContext): string {
-  const request = ctx.request as Record<string, unknown> | undefined;
-  const path = request?.path;
-  return typeof path === "string" ? path : "/";
-}
-
-function getState(ctx: GatewayContext): Record<string, unknown> {
-  const currentState = ctx.state as Record<string, unknown> | undefined;
-  if (currentState) {
-    return currentState;
+function ensureState(ctx: GatewayContext): Record<string, unknown> {
+  if (!ctx.state) {
+    ctx.state = {};
   }
-  const nextState: Record<string, unknown> = {};
-  ctx.state = nextState;
-  return nextState;
-}
-
-function calculateDurationMs(state: Record<string, unknown>): number {
-  const startTimeMs = state[START_TIME_KEY];
-  if (typeof startTimeMs !== "number") {
-    return 0;
-  }
-  return Date.now() - startTimeMs;
+  return ctx.state;
 }
 
 export default {
   beforeRequest(ctx: GatewayContext): void {
-    const state = getState(ctx);
-    state[START_TIME_KEY] = Date.now();
+    const state = ensureState(ctx);
+    state[STARTED_AT_MS] = Date.now();
 
-    ctx.log?.info("incoming request", {
-      method: readRequestMethod(ctx),
-      path: readRequestPath(ctx),
+    ctx.log!.info("request started", {
+      method: ctx.request?.method,
+      path: ctx.request?.path,
+      user: ctx.user,
     });
   },
 
   afterResponse(ctx: GatewayContext): void {
-    const state = getState(ctx);
-    const durationMs = calculateDurationMs(state);
-    ctx.log?.info("outgoing response", { durationMs });
+    const startedAt = ctx.state?.[STARTED_AT_MS];
+    const durationMs =
+      typeof startedAt === "number" ? Date.now() - startedAt : undefined;
+
+    ctx.log!.info("request finished", {
+      status: ctx.response?.status,
+      durationMs,
+    });
   },
 
   onError(ctx: GatewayContext, error: unknown): void {
-    ctx.log?.error("plugin execution failed", {
-      error: error instanceof Error ? error.message : String(error),
-      method: readRequestMethod(ctx),
-      path: readRequestPath(ctx),
+    const message = error instanceof Error ? error.message : String(error);
+    ctx.log!.error("hook threw unexpectedly", {
+      method: ctx.request?.method,
+      path: ctx.request?.path,
+      error: message,
     });
   },
 };

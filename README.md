@@ -1,13 +1,12 @@
-# Conduit Gateway MVP
+# Conduit Gateway
 
-Programmable API gateway with a Go control plane and a Deno plugin runtime.
+Conduit is a programmable API gateway. **You customize its behavior by writing TypeScript plugins** — drop a file in `./plugins`, and Conduit runs it on every request.
 
-## Prerequisites
+You do not need to touch, build, or understand the Go core. That layer proxies traffic and loads your plugins; treat it as infrastructure you can ignore while you work in `./plugins` against the `ctx` API.
 
-- Go 1.25.5+
-- [Deno](https://deno.com/) 1.46+ (`deno --version`)
+## Quick start
 
-## Quick Start (Local)
+### 1. Run the gateway (minimal setup)
 
 ```bash
 git clone https://github.com/your-org/conduit.git
@@ -15,12 +14,87 @@ cd conduit
 go run ./cmd/conduit -config conduit.config.json
 ```
 
-The runtime supervisor starts `runtime/main.ts` automatically, loads plugins from `./plugins`, and listens on `:8080`.
+This starts the gateway on `:8080`, boots the Deno plugin runtime, and watches `./plugins` for your code. You only need this running so you can try plugins locally — the gateway itself is not what you customize.
 
-## Example Plugins
+### 2. Write a plugin (this is the main workflow)
 
-- `plugins/001-auth.ts`: enforces `Authorization: Bearer dev-token` in `beforeRequest`.
-- `plugins/002-logging.ts`: logs request start, response duration, and plugin errors.
+Create `plugins/003-hello.ts`:
+
+```typescript
+import type { GatewayContext } from "../runtime/types.ts";
+
+export default {
+  beforeRequest(ctx: GatewayContext): void {
+    ctx.log!.info("hello from my plugin", {
+      method: ctx.request?.method,
+      path: ctx.request?.path,
+    });
+  },
+
+  afterResponse(ctx: GatewayContext): void {
+    const headers = (ctx.response?.headers ?? {}) as Record<string, string>;
+    headers["X-Plugin-Hello"] = "conduit";
+    ctx.response = { ...ctx.response, headers };
+  },
+};
+```
+
+Restart the gateway (or rely on your dev workflow) and send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
+
+Types for `ctx` live in [`runtime/types.ts`](runtime/types.ts).
+
+## Writing your first plugin
+
+Every plugin is a default export with one or more **lifecycle hooks**:
+
+| Hook | When it runs |
+|------|----------------|
+| `onLoad` | Once at startup — warm caches, read config |
+| `beforeRequest` | Before the request is proxied upstream |
+| `afterResponse` | After the upstream response is captured |
+| `onError` | When a hook in *this* plugin throws unexpectedly |
+
+**Request flow:** all plugins' `beforeRequest` hooks (in filename order) → upstream proxy → all plugins' `afterResponse` hooks.
+
+**Filename order:** prefix files with numbers — `001-auth.ts` runs before `002-logging.ts`.
+
+**Shared data on `ctx`:**
+
+- `ctx.request` — inbound snapshot (`method`, `path`, `headers`, `query`, `body`)
+- `ctx.response` — outbound snapshot (available in `afterResponse`)
+- `ctx.user` — identity set by auth plugins, readable by later plugins
+- `ctx.state` — per-request bag shared across hooks in the same plugin chain
+- `ctx.log` — structured logging (`info`, `warn`, `error`)
+- `ctx.reject(status, message)` — stop the pipeline and return an HTTP error
+- `ctx.forward(target)` — proxy to a different upstream URL instead
+- `ctx.services` — `http` and `cache` helpers for side effects inside hooks
+
+`ctx.reject()` is intentional control flow, not an error. `onError` is for unexpected throws.
+
+See the bundled examples for fuller patterns:
+
+- [`plugins/001-auth.ts`](plugins/001-auth.ts) — gate requests with a bearer token, populate `ctx.user`
+- [`plugins/002-logging.ts`](plugins/002-logging.ts) — log request start/finish and measure duration via `ctx.state`
+
+```bash
+# allowed (auth plugin sets user, logging plugin records it)
+curl -H 'Authorization: Bearer dev-token' http://localhost:8080/your-route
+
+# rejected with 401
+curl http://localhost:8080/your-route
+```
+
+## Prerequisites
+
+To **write plugins**, you need:
+
+- [Deno](https://deno.com/) 1.46+ (`deno --version`) — for types and optional `deno test`
+
+To **run the gateway locally**, you also need:
+
+- Go 1.25.5+
+
+Plugin authors working against a shared or Docker-hosted gateway may only need Deno (or any editor with TypeScript support) and access to `./plugins`.
 
 ## Tests
 
