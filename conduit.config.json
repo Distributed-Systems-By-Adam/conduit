@@ -1,0 +1,10 @@
+{
+  "listen": ":8080",
+  "socketPath": "/tmp/conduit.sock",
+  "pluginsDir": "./plugins",
+  "hookTimeoutMs": 100,
+  "hardCeilingMs": 200,
+  "bodyThresholdBytes": 65536,
+  "failPolicy": "closed",
+  "routes": []
+}
