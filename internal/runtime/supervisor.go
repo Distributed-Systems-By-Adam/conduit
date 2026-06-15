@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -17,11 +18,12 @@ import (
 )
 
 const (
-	runtimeEntrypoint       = "runtime/main.ts"
-	readinessPollInterval   = 50 * time.Millisecond
-	readinessTimeout        = 15 * time.Second
-	initialRestartBackoff   = 100 * time.Millisecond
-	maxRestartBackoff       = 30 * time.Second
+	runtimeEntrypoint      = "runtime/main.ts"
+	readinessPollInterval  = 50 * time.Millisecond
+	readinessTimeout       = 15 * time.Second
+	initialRestartBackoff  = 100 * time.Millisecond
+	maxRestartBackoff      = 30 * time.Second
+	externalRuntimeEnvName = "CONDUIT_EXTERNAL_RUNTIME"
 )
 
 // Supervisor starts and supervises the Deno plugin runtime process.
@@ -48,6 +50,11 @@ func NewSupervisor(cfg *config.Config, logger *slog.Logger) *Supervisor {
 
 // Run starts Deno, waits for readiness, and restarts it on crash with backoff.
 func (supervisor *Supervisor) Run(ctx context.Context) error {
+	if useExternalRuntime() {
+		supervisor.logger.Info("runtime supervisor disabled; using external runtime")
+		return nil
+	}
+
 	if err := supervisor.Start(ctx); err != nil {
 		return err
 	}
@@ -75,6 +82,10 @@ func (supervisor *Supervisor) Start(ctx context.Context) error {
 
 // Stop terminates the Deno process and removes the socket file.
 func (supervisor *Supervisor) Stop(ctx context.Context) error {
+	if useExternalRuntime() {
+		return nil
+	}
+
 	supervisor.mu.Lock()
 	supervisor.stopping = true
 	cmd := supervisor.cmd
@@ -441,4 +452,13 @@ func resolveDenoPath() (string, error) {
 	}
 
 	return "", errors.New("deno not found in PATH; install Deno to run the plugin runtime")
+}
+
+func useExternalRuntime() bool {
+	rawValue := strings.TrimSpace(os.Getenv(externalRuntimeEnvName))
+	if rawValue == "" {
+		return false
+	}
+	lowerValue := strings.ToLower(rawValue)
+	return lowerValue == "1" || lowerValue == "true" || lowerValue == "yes"
 }

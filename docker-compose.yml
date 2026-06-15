@@ -1,0 +1,61 @@
+services:
+  core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      CONDUIT_EXTERNAL_RUNTIME: "true"
+    depends_on:
+      - runtime
+      - upstream
+    command: ["conduit", "-config", "conduit.docker.config.json"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - conduit-socket:/tmp
+
+  runtime:
+    image: denoland/deno:2.1.4
+    working_dir: /app
+    command:
+      - deno
+      - run
+      - --allow-read=/app/runtime,/app/plugins,/tmp
+      - --allow-write=/tmp
+      - --allow-net
+      - /app/runtime/main.ts
+      - --socket-path
+      - /tmp/conduit.sock
+      - --plugins-dir
+      - /app/plugins
+    volumes:
+      - ./runtime:/app/runtime:ro
+      - ./plugins:/app/plugins:ro
+      - conduit-socket:/tmp
+
+  upstream:
+    image: hashicorp/http-echo:1.0.0
+    command:
+      - -text={"service":"upstream","ok":true}
+      - -listen=:3001
+    ports:
+      - "3001:3001"
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["cache"]
+    ports:
+      - "6379:6379"
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["db"]
+    environment:
+      POSTGRES_USER: conduit
+      POSTGRES_PASSWORD: conduit
+      POSTGRES_DB: conduit
+    ports:
+      - "5432:5432"
+
+volumes:
+  conduit-socket:
