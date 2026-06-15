@@ -19,6 +19,7 @@ type Pipeline struct {
 	proxy       *Proxy
 	pluginIDs   []string
 	hookTimeout time.Duration
+	hardCeiling time.Duration
 	logger      *slog.Logger
 }
 
@@ -47,6 +48,7 @@ func NewPipeline(cfg *config.Config, logger *slog.Logger) (*Pipeline, error) {
 		proxy:       NewProxy(),
 		pluginIDs:   pluginIDs,
 		hookTimeout: time.Duration(cfg.HookTimeoutMs) * time.Millisecond,
+		hardCeiling: time.Duration(cfg.HardCeilingMs) * time.Millisecond,
 		logger:      logger,
 	}, nil
 }
@@ -71,15 +73,15 @@ func (pipeline *Pipeline) Handle(
 		return
 	}
 
-	proxyMatch, client, shouldRunHooks, ok := pipeline.prepareHooks(writer, request, matched, ctxMap)
+	proxyMatch, hookClient, shouldRunHooks, ok := pipeline.prepareHooks(writer, request, matched, ctxMap)
 	if !ok {
 		return
 	}
-	if client != nil {
-		defer pipeline.pool.Release(client)
+	if hookClient != nil {
+		defer pipeline.pool.Release(hookClient)
 	}
 
-	captured, ok := pipeline.proxyUpstream(writer, request, proxyMatch, ctxMap, client, shouldRunHooks)
+	captured, ok := pipeline.proxyUpstream(writer, request, proxyMatch, ctxMap, &hookClient, shouldRunHooks)
 	if !ok {
 		return
 	}
@@ -130,7 +132,7 @@ func (pipeline *Pipeline) proxyUpstream(
 	request *http.Request,
 	proxyMatch *MatchedRoute,
 	ctxMap map[string]any,
-	client *ipc.Client,
+	hookClient **ipc.Client,
 	shouldRunHooks bool,
 ) (*CapturedResponse, bool) {
 	if err := applyRequestFromCtx(request, ctxMap); err != nil {
@@ -153,7 +155,14 @@ func (pipeline *Pipeline) proxyUpstream(
 	)
 
 	if shouldRunHooks {
-		decision, err := pipeline.runAfterHooks(request.Context(), client, ctxMap)
+		refreshed := pipeline.refreshHookClient(request.Context(), *hookClient)
+		if refreshed == nil {
+			writeResponseFromCtx(writer, ctxMap, captured.Body)
+			return captured, true
+		}
+		*hookClient = refreshed
+
+		decision, err := pipeline.runAfterHooks(request.Context(), *hookClient, ctxMap)
 		if err != nil {
 			pipeline.logger.Warn("afterResponse hook failed", "error", err)
 		}
@@ -246,23 +255,6 @@ func (pipeline *Pipeline) runHookChain(
 	}
 
 	return decision, chainErr
-}
-
-func (pipeline *Pipeline) roundTripHook(
-	ctx context.Context,
-	client *ipc.Client,
-	hook ipc.HookName,
-	pluginID string,
-	ctxMap map[string]any,
-) (*ipc.HookOutput, error) {
-	hookCtx, cancel := context.WithTimeout(ctx, pipeline.hookTimeout)
-	defer cancel()
-
-	return client.RoundTrip(hookCtx, ipc.HookInput{
-		Hook:     hook,
-		PluginID: pluginID,
-		Ctx:      ctxMap,
-	})
 }
 
 func (pipeline *Pipeline) applyHookAction(

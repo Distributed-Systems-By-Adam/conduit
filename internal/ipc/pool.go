@@ -57,7 +57,10 @@ func (pool *Pool) Acquire(ctx context.Context) (*Client, error) {
 
 // Release returns a connection to the pool or closes it when full.
 func (pool *Pool) Release(client *Client) {
-	if client == nil {
+	if client == nil || client.IsBroken() {
+		if client != nil {
+			_ = client.Close()
+		}
 		return
 	}
 

@@ -28,7 +28,7 @@ func main() {
 	}
 
 	supervisor := runtimesupervisor.NewSupervisor(cfg, logger)
-	if err := supervisor.Start(context.Background()); err != nil {
+	if err := supervisor.Run(context.Background()); err != nil {
 		logger.Error("start runtime", "error", err)
 		os.Exit(1)
 	}

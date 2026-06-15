@@ -81,6 +81,121 @@ func TestPipelineForwardsBeforeUpstream(t *testing.T) {
 	}
 }
 
+func TestPipelineHookTimeoutContinuesToUpstream(t *testing.T) {
+	runtimeEnv := startPipelineRuntime(t, `export default {
+  async beforeRequest(ctx) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  },
+};`)
+	defer runtimeEnv.stop()
+
+	cfg, closeCfg := pipelineConfig(t, runtimeEnv)
+	cfg.HookTimeoutMs = 50
+	cfg.HardCeilingMs = 200
+	defer closeCfg()
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/users")
+	if err != nil {
+		t.Fatalf("GET error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", response.StatusCode)
+	}
+	body, _ := io.ReadAll(response.Body)
+	if string(body) != "ok" {
+		t.Errorf("body = %q, want ok", string(body))
+	}
+}
+
+func TestPipelineFailClosedWhenRuntimeUnavailable(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	pluginsDir := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(pluginsDir, "001-empty.ts"),
+		[]byte("export default {};"),
+		0o644,
+	); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	cfg := &config.Config{
+		Listen:             ":0",
+		SocketPath:         filepath.Join("/tmp", fmt.Sprintf("conduit-missing-%d.sock", time.Now().UnixNano())),
+		PluginsDir:         pluginsDir,
+		HookTimeoutMs:      100,
+		HardCeilingMs:      200,
+		BodyThresholdBytes: 65536,
+		FailPolicy:         config.FailPolicyClosed,
+		Routes: []config.Route{
+			{Path: "/api/*", Upstream: upstream.URL},
+		},
+	}
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/users")
+	if err != nil {
+		t.Fatalf("GET error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", response.StatusCode)
+	}
+}
+
+func TestPipelineFailOpenWhenRuntimeUnavailable(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	pluginsDir := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(pluginsDir, "001-empty.ts"),
+		[]byte("export default {};"),
+		0o644,
+	); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	cfg := &config.Config{
+		Listen:             ":0",
+		SocketPath:         filepath.Join("/tmp", fmt.Sprintf("conduit-missing-open-%d.sock", time.Now().UnixNano())),
+		PluginsDir:         pluginsDir,
+		HookTimeoutMs:      100,
+		HardCeilingMs:      200,
+		BodyThresholdBytes: 65536,
+		FailPolicy:         config.FailPolicyOpen,
+		Routes: []config.Route{
+			{Path: "/api/*", Upstream: upstream.URL, FailPolicy: config.FailPolicyOpen},
+		},
+	}
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/users")
+	if err != nil {
+		t.Fatalf("GET error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", response.StatusCode)
+	}
+}
+
 func TestPipelineProxiesWhenPluginsAreNoOps(t *testing.T) {
 	runtimeEnv := startPipelineRuntime(t, `export default {};`)
 	defer runtimeEnv.stop()

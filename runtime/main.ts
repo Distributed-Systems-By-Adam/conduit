@@ -116,7 +116,42 @@ async function handleHook(input: HookInput): Promise<HookOutput> {
       };
     }
 
+    return handleHookError(plugin, input, error);
+  }
+}
+
+async function handleHookError(
+  plugin: LoadedPlugin,
+  input: HookInput,
+  error: unknown,
+): Promise<HookOutput> {
+  const onErrorFn = plugin.module.onError;
+  if (typeof onErrorFn !== "function") {
     console.error(`plugin ${input.pluginId} ${input.hook} failed:`, error);
+    return { action: "continue", ctxPatch: {} };
+  }
+
+  const errorCtx = createHookContext(deepClone(input.ctx));
+  try {
+    await onErrorFn(errorCtx, error);
+    return { action: "continue", ctxPatch: {} };
+  } catch (onErrorErr) {
+    if (onErrorErr instanceof RejectSignal) {
+      return {
+        action: "reject",
+        ctxPatch: {},
+        reject: { status: onErrorErr.status, message: onErrorErr.message },
+      };
+    }
+    if (onErrorErr instanceof ForwardSignal) {
+      return {
+        action: "forward",
+        ctxPatch: {},
+        forward: { target: onErrorErr.target },
+      };
+    }
+
+    console.error(`plugin ${input.pluginId} onError failed:`, onErrorErr);
     return { action: "continue", ctxPatch: {} };
   }
 }
