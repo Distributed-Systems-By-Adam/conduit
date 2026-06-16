@@ -1,4 +1,4 @@
-import type { GatewayContext } from "./types.ts";
+import type { ContextSnapshot } from "./types.ts";
 
 /** Deep-clones a JSON-serializable value. */
 export function deepClone<T>(value: T): T {
@@ -7,10 +7,10 @@ export function deepClone<T>(value: T): T {
 
 /** Computes a ctxPatch describing changes from original to mutated per note §6.1. */
 export function computePatch(
-  original: GatewayContext,
-  mutated: GatewayContext,
-): GatewayContext {
-  const patch: GatewayContext = {};
+  original: ContextSnapshot,
+  mutated: ContextSnapshot,
+): ContextSnapshot {
+  const patch: ContextSnapshot = {};
 
   const requestPatch = diffRequestSection(
     asRecord(original.request),
@@ -48,9 +48,9 @@ export function computePatch(
 }
 
 function diffRequestSection(
-  original: GatewayContext,
-  mutated: GatewayContext,
-): GatewayContext | undefined {
+  original: ContextSnapshot,
+  mutated: ContextSnapshot,
+): ContextSnapshot | undefined {
   return diffObjectSection(original, mutated, {
     scalarKeys: ["method", "path", "bodyRef", "bodySize", "contentType"],
     stringMapKeys: ["headers", "query"],
@@ -59,9 +59,9 @@ function diffRequestSection(
 }
 
 function diffResponseSection(
-  original: GatewayContext,
-  mutated: GatewayContext,
-): GatewayContext | undefined {
+  original: ContextSnapshot,
+  mutated: ContextSnapshot,
+): ContextSnapshot | undefined {
   return diffObjectSection(original, mutated, {
     scalarKeys: ["status", "bodyRef", "bodySize", "contentType"],
     stringMapKeys: ["headers"],
@@ -76,11 +76,11 @@ interface ObjectSectionRules {
 }
 
 function diffObjectSection(
-  original: GatewayContext,
-  mutated: GatewayContext,
+  original: ContextSnapshot,
+  mutated: ContextSnapshot,
   rules: ObjectSectionRules,
-): GatewayContext | undefined {
-  const patch: GatewayContext = {};
+): ContextSnapshot | undefined {
+  const patch: ContextSnapshot = {};
 
   for (const key of rules.scalarKeys) {
     if (!valuesEqual(original[key], mutated[key])) {
@@ -106,10 +106,10 @@ function diffObjectSection(
 }
 
 function diffRecordSection(
-  original: GatewayContext,
-  mutated: GatewayContext,
-): GatewayContext | undefined {
-  const patch: GatewayContext = {};
+  original: ContextSnapshot,
+  mutated: ContextSnapshot,
+): ContextSnapshot | undefined {
+  const patch: ContextSnapshot = {};
   const keys = new Set([
     ...Object.keys(original),
     ...Object.keys(mutated),
@@ -155,9 +155,9 @@ function diffStringMap(
   return Object.keys(patch).length > 0 ? patch : undefined;
 }
 
-function asRecord(value: unknown): GatewayContext {
+function asRecord(value: unknown): ContextSnapshot {
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as GatewayContext;
+    return value as ContextSnapshot;
   }
   return {};
 }

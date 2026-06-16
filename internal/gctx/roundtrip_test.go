@@ -16,12 +16,8 @@ import (
 
 const mutationPluginSource = `export default {
   async beforeRequest(ctx) {
-    const request = ctx.request ?? {};
-    const headers = request.headers ?? {};
-    headers["x-mutated-by"] = "001-mutate";
-    request.headers = headers;
-    ctx.request = request;
-    ctx.state = { ...(ctx.state ?? {}), touched: true };
+    ctx.state.set("touched", true);
+    ctx.response.setHeader("x-mutated-by", "001-mutate");
   },
 };
 `
@@ -77,12 +73,17 @@ func TestMutationRoundTripThroughPlugin(t *testing.T) {
 	gctx.ApplyPatch(ctx, output.CtxPatch)
 
 	request := ctx["request"].(map[string]any)
-	headers := request["headers"].(map[string]any)
-	if headers["x-mutated-by"] != "001-mutate" {
-		t.Fatalf("x-mutated-by = %v, want 001-mutate", headers["x-mutated-by"])
+	requestHeaders := request["headers"].(map[string]any)
+	if requestHeaders["accept"] != "application/json" {
+		t.Fatal("frozen request headers should be preserved unchanged")
 	}
-	if headers["accept"] != "application/json" {
-		t.Fatal("existing accept header should be preserved")
+	if _, mutated := requestHeaders["x-mutated-by"]; mutated {
+		t.Fatal("frozen request must not be mutable by plugins")
+	}
+
+	responseHeaders := ctx["response"].(map[string]any)["headers"].(map[string]any)
+	if responseHeaders["x-mutated-by"] != "001-mutate" {
+		t.Fatalf("response x-mutated-by = %v, want 001-mutate", responseHeaders["x-mutated-by"])
 	}
 
 	state := ctx["state"].(map[string]any)

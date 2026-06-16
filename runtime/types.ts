@@ -27,23 +27,52 @@ export interface GatewayServices {
   db?: unknown;
 }
 
+/** Controlled mutation surface for the outbound response. */
+export interface ResponseBuilder {
+  setStatus(status: number): ResponseBuilder;
+  setHeader(name: string, value: string): ResponseBuilder;
+  setBody(body: unknown): ResponseBuilder;
+}
+
+/** Per-request key/value bag shared across hooks. */
+export interface StateStore {
+  get<T = unknown>(key: string): T | undefined;
+  set(key: string, value: unknown): void;
+  has(key: string): boolean;
+}
+
+/**
+ * Hook-facing context. The request snapshot is frozen; mutations flow through
+ * the response builder and state store rather than direct property assignment.
+ */
 export interface GatewayContext {
+  request?: Readonly<Record<string, unknown>>;
+  response?: ResponseBuilder;
+  user?: Record<string, unknown>;
+  state?: StateStore;
+  config?: Record<string, unknown>;
+  traceId?: string;
+  log?: GatewayLogger;
+  services?: GatewayServices;
+  reject?: (status: number, message?: string) => never;
+  forward?: (target?: string) => never;
+}
+
+/** Plain, JSON-serializable ctx shape exchanged with the Go gateway. */
+export interface ContextSnapshot {
   request?: Record<string, unknown>;
   response?: Record<string, unknown>;
   user?: Record<string, unknown>;
   state?: Record<string, unknown>;
   config?: Record<string, unknown>;
-  log?: GatewayLogger;
-  services?: GatewayServices;
-  reject?: (status: number, message?: string) => never;
-  forward?: (target?: string) => never;
+  traceId?: string;
   [key: string]: unknown;
 }
 
 export interface HookInput {
   hook: HookName;
   pluginId: string;
-  ctx: GatewayContext;
+  ctx: ContextSnapshot;
 }
 
 export interface RejectInfo {
@@ -57,7 +86,7 @@ export interface ForwardInfo {
 
 export interface HookOutput {
   action: HookAction;
-  ctxPatch?: GatewayContext;
+  ctxPatch?: ContextSnapshot;
   reject?: RejectInfo;
   forward?: ForwardInfo;
 }

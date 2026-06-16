@@ -32,9 +32,7 @@ export default {
   },
 
   afterResponse(ctx: GatewayContext): void {
-    const headers = (ctx.response?.headers ?? {}) as Record<string, string>;
-    headers["X-Plugin-Hello"] = "conduit";
-    ctx.response = { ...ctx.response, headers };
+    ctx.response!.setHeader("X-Plugin-Hello", "conduit");
   },
 };
 ```
@@ -60,10 +58,10 @@ Every plugin is a default export with one or more **lifecycle hooks**:
 
 **Shared data on `ctx`:**
 
-- `ctx.request` — inbound snapshot (`method`, `path`, `headers`, `query`, `body`)
-- `ctx.response` — outbound snapshot (available in `afterResponse`)
+- `ctx.request` — **read-only** inbound snapshot (`method`, `path`, `headers`, `query`, `body`); frozen, so mutate via the APIs below instead
+- `ctx.response` — outbound builder: `setStatus(code)`, `setHeader(name, value)`, `setBody(body)`
 - `ctx.user` — identity set by auth plugins, readable by later plugins
-- `ctx.state` — per-request bag shared across hooks in the same plugin chain
+- `ctx.state` — per-request store shared across hooks: `state.get(key)`, `state.set(key, value)`, `state.has(key)`
 - `ctx.log` — structured logging (`info`, `warn`, `error`)
 - `ctx.reject(status, message)` — stop the pipeline and return an HTTP error
 - `ctx.forward(target)` — proxy to a different upstream URL instead

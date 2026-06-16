@@ -16,17 +16,9 @@ import type { GatewayContext } from "../runtime/types.ts";
 
 const STARTED_AT_MS = "startedAtMs";
 
-function ensureState(ctx: GatewayContext): Record<string, unknown> {
-  if (!ctx.state) {
-    ctx.state = {};
-  }
-  return ctx.state;
-}
-
 export default {
   beforeRequest(ctx: GatewayContext): void {
-    const state = ensureState(ctx);
-    state[STARTED_AT_MS] = Date.now();
+    ctx.state!.set(STARTED_AT_MS, Date.now());
 
     ctx.log!.info("request started", {
       method: ctx.request?.method,
@@ -36,14 +28,11 @@ export default {
   },
 
   afterResponse(ctx: GatewayContext): void {
-    const startedAt = ctx.state?.[STARTED_AT_MS];
+    const startedAt = ctx.state!.get<number>(STARTED_AT_MS);
     const durationMs =
       typeof startedAt === "number" ? Date.now() - startedAt : undefined;
 
-    ctx.log!.info("request finished", {
-      status: ctx.response?.status,
-      durationMs,
-    });
+    ctx.log!.info("request finished", { durationMs });
   },
 
   onError(ctx: GatewayContext, error: unknown): void {

@@ -1,9 +1,9 @@
-import type { HookInput, HookOutput } from "./types.ts";
+import type { ContextSnapshot, GatewayContext, HookInput, HookOutput } from "./types.ts";
 import {
   createHookContext,
   ForwardSignal,
   RejectSignal,
-  stripApiFields,
+  toContextSnapshot,
 } from "./ctx.ts";
 import { findPlugin, loadPlugins, type LoadedPlugin } from "./loader.ts";
 import { computePatch, deepClone } from "./patch.ts";
@@ -91,7 +91,9 @@ async function handleHook(input: HookInput): Promise<HookOutput> {
     return { action: "continue", ctxPatch: {} };
   }
 
-  const hookFn = plugin.module[input.hook];
+  const hookFn = plugin.module[input.hook] as
+    | ((ctx: GatewayContext) => void | Promise<void>)
+    | undefined;
   if (typeof hookFn !== "function") {
     return { action: "continue", ctxPatch: {} };
   }
@@ -158,10 +160,10 @@ async function handleHookError(
 
 function buildOutput(
   action: HookOutput["action"],
-  baseline: HookInput["ctx"],
-  ctx: HookInput["ctx"],
+  baseline: ContextSnapshot,
+  ctx: GatewayContext,
 ): HookOutput {
-  const ctxPatch = computePatch(baseline, stripApiFields(ctx));
+  const ctxPatch = computePatch(baseline, toContextSnapshot(ctx));
   const hasPatch = Object.keys(ctxPatch).length > 0;
   if (action === "continue" && hasPatch) {
     return { action: "modify", ctxPatch };

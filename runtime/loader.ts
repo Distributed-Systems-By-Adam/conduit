@@ -5,11 +5,26 @@ import type { GatewayContext } from "./types.ts";
 
 const numericPrefixPattern = /^(\d+)-.+\.ts$/;
 
+const ALLOWED_HOOK_KEYS = new Set([
+  "onLoad",
+  "beforeRequest",
+  "afterResponse",
+  "onError",
+]);
+
 export interface PluginModule {
   onLoad?: (ctx: GatewayContext) => void | Promise<void>;
   beforeRequest?: (ctx: GatewayContext) => void | Promise<void>;
   afterResponse?: (ctx: GatewayContext) => void | Promise<void>;
   onError?: (ctx: GatewayContext, error: unknown) => void | Promise<void>;
+}
+
+/** Raised when a plugin file violates the load-time ABI contract. */
+export class PluginValidationError extends Error {
+  constructor(filename: string, reason: string) {
+    super(`invalid plugin "${filename}": ${reason}`);
+    this.name = "PluginValidationError";
+  }
 }
 
 export interface LoadedPlugin {
@@ -33,7 +48,7 @@ export async function loadPlugins(pluginsDir: string): Promise<LoadedPlugin[]> {
   for (const filename of sorted) {
     const absolutePath = join(pluginsDir, filename);
     const imported = await import(pathToFileURL(absolutePath).href);
-    const pluginModule = (imported.default ?? imported) as PluginModule;
+    const pluginModule = validatePluginModule(filename, imported.default);
     loaded.push({
       id: filename.replace(/\.ts$/, ""),
       filename,
@@ -49,6 +64,40 @@ export async function loadPlugins(pluginsDir: string): Promise<LoadedPlugin[]> {
   }
 
   return loaded;
+}
+
+/** Enforces the plugin ABI: a default export object exposing only known hooks. */
+function validatePluginModule(filename: string, defaultExport: unknown): PluginModule {
+  if (!isPluginObject(defaultExport)) {
+    throw new PluginValidationError(filename, "missing a default export object");
+  }
+  assertOnlyKnownHooks(filename, defaultExport);
+  assertHooksAreCallable(filename, defaultExport);
+  return defaultExport as PluginModule;
+}
+
+function isPluginObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function assertOnlyKnownHooks(filename: string, module: Record<string, unknown>): void {
+  const unknownKeys = Object.keys(module).filter(
+    (key) => !ALLOWED_HOOK_KEYS.has(key),
+  );
+  if (unknownKeys.length > 0) {
+    throw new PluginValidationError(
+      filename,
+      `unknown export keys: ${unknownKeys.join(", ")}`,
+    );
+  }
+}
+
+function assertHooksAreCallable(filename: string, module: Record<string, unknown>): void {
+  for (const key of Object.keys(module)) {
+    if (typeof module[key] !== "function") {
+      throw new PluginValidationError(filename, `hook "${key}" must be a function`);
+    }
+  }
 }
 
 async function listPluginFiles(pluginsDir: string): Promise<string[]> {
