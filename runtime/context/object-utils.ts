@@ -1,3 +1,9 @@
+/**
+ * Context object safety helpers.
+ *
+ * Supplies shallow record guards and recursive freezing used to keep immutable
+ * request views and predictable patch-diffable object shapes.
+ */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

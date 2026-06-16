@@ -1,3 +1,9 @@
+/**
+ * Plugin filesystem watcher for hot reload.
+ *
+ * Debounces plugin directory changes, rebuilds a fresh worker pool, and swaps
+ * it in atomically before closing the previous pool.
+ */
 import { WorkerPool } from "../core/pool.ts";
 import { logRuntime, logRuntimeError } from "../infra/runtime-logger.ts";
 import type { RuntimeOptions } from "../shared/runtime-options.ts";

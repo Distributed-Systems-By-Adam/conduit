@@ -1,3 +1,9 @@
+/**
+ * Isolate worker pool runtime.
+ *
+ * Owns worker lifecycle, leasing, crash replacement, and request correlation
+ * so hook execution remains bounded and resilient under concurrency.
+ */
 import type { HookInput, HookOutput } from "../shared/types.ts";
 import type {
   HookRequest,

@@ -1,3 +1,9 @@
+/**
+ * Tests for ctx patch computation semantics.
+ *
+ * Covers additive and tombstone behavior to ensure patch generation remains
+ * deterministic and backward-compatible with apply semantics.
+ */
 import { assertEquals } from "jsr:@std/assert";
 import { computePatch } from "./patch.ts";
 

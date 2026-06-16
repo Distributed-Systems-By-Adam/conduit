@@ -1,3 +1,9 @@
+/**
+ * Plugin discovery and load pipeline.
+ *
+ * Lists plugin files, enforces module ABI shape, imports modules in deterministic
+ * order, and runs onLoad hooks with a runtime-managed load context.
+ */
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createLoadContext } from "../context/index.ts";

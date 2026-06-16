@@ -1,3 +1,9 @@
+/**
+ * Hook context factory.
+ *
+ * Wraps serialized snapshots into the plugin-facing GatewayContext API and
+ * converts mutated context state back into a serializable snapshot.
+ */
 import type { ContextSnapshot, GatewayContext } from "../shared/types.ts";
 import {
   createResponseBuilder,

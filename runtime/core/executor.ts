@@ -1,3 +1,9 @@
+/**
+ * Hook execution engine for loaded plugins.
+ *
+ * Builds hook context, dispatches plugin hook functions, maps runtime control
+ * signals to HookOutput actions, and computes ctx patches for Go.
+ */
 import type {
   ContextSnapshot,
   ForwardInfo,

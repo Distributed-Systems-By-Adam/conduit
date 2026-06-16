@@ -1,3 +1,9 @@
+/**
+ * Gateway context backing-store adapters.
+ *
+ * Implements response and state helper objects backed by plain records so
+ * mutations are observable and serializable through patch computation.
+ */
 import type { ResponseBuilder, StateStore } from "../shared/types.ts";
 import { asRecord, isRecord } from "./object-utils.ts";
 

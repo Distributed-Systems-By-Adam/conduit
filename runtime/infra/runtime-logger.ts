@@ -1,3 +1,9 @@
+/**
+ * Runtime process logging helpers.
+ *
+ * Centralizes tagged process-level logs for startup, reload lifecycle events,
+ * and runtime error reporting.
+ */
 const RUNTIME_PREFIX = "[runtime]";
 
 export function logRuntime(message: string, meta?: unknown): void {

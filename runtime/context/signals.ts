@@ -1,3 +1,9 @@
+/**
+ * Control-flow signals used inside hook execution.
+ *
+ * Plugins call helper methods that throw typed signals to request reject or
+ * forward outcomes without exposing transport details.
+ */
 import type { GatewayContext } from "../shared/types.ts";
 
 export class RejectSignal extends Error {

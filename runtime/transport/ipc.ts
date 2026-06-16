@@ -1,3 +1,9 @@
+/**
+ * Go-runtime IPC framing server.
+ *
+ * Reads length-prefixed HookInput frames from a Unix socket connection,
+ * executes through the worker pool, and writes HookOutput frames back.
+ */
 import type { HookInput, HookOutput } from "../shared/types.ts";
 import { WorkerPool } from "../core/pool.ts";
 

@@ -1,3 +1,9 @@
+/**
+ * Integration tests for WorkerPool behavior.
+ *
+ * Verifies hook dispatch and fallback behavior across pooled workers using
+ * real worker execution paths.
+ */
 import { assertEquals } from "jsr:@std/assert";
 import { WorkerPool } from "./pool.ts";
 import type { HookInput } from "../shared/types.ts";

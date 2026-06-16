@@ -1,3 +1,9 @@
+/**
+ * Runtime process entrypoint.
+ *
+ * Boots the worker pool, binds the Unix socket server, and wires plugin
+ * file watching so pool replacements happen without restarting the process.
+ */
 import { serveConnection } from "../transport/ipc.ts";
 import { createPluginWatcher } from "../plugins/plugin-watcher.ts";
 import { WorkerPool } from "./pool.ts";

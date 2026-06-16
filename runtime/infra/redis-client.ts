@@ -1,3 +1,9 @@
+/**
+ * Optional Redis client bootstrap.
+ *
+ * Lazily creates and caches a redis client when CONDUIT_REDIS_URL is set, and
+ * gracefully returns null when redis is not configured.
+ */
 const REDIS_URL_ENV = "CONDUIT_REDIS_URL";
 
 export interface RedisClientLike {

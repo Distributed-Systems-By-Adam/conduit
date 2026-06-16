@@ -1,3 +1,39 @@
+// Package plugins discovers plugin identifiers from the plugins directory.
+//
+// PURPOSE
+// The Go gateway must know which plugins exist and in what order to invoke
+// hooks, without importing or executing plugin code. This package provides
+// filename-based discovery that mirrors the Deno loader in
+// runtime/plugins/loader.ts.
+//
+// DESIGN GOAL
+// Keep the Go core plugin-agnostic: discover opaque IDs and ordering rules
+// only. ABI validation, module import, and hook execution stay in the Deno
+// runtime.
+//
+// DISCOVERY MODEL
+// - Scan the configured plugins directory for top-level *.ts files
+// - Ignore subdirectories
+// - Derive plugin ID from filename by stripping the .ts suffix
+//   (e.g. "001-auth.ts" → "001-auth")
+// - Return an empty list when the directory does not exist
+//
+// ORDERING RULES
+// Ordering must match runtime/plugins/loader.ts exactly:
+// - Files matching ^(\d+)-.+\.ts$ sort by numeric prefix ascending
+// - All other files sort after prefixed files, alphabetically by filename
+// - Tie-break within the same order bucket is alphabetical by filename
+//
+// IMPORTANT INVARIANTS
+// - Go never reads plugin source or validates hook exports
+// - Discovery order must stay lockstep with the Deno loader
+// - Plugin IDs are labels for IPC (hook + pluginId), not implementation hooks
+//
+// SAFETY MODEL
+// This package is intentionally shallow. It does NOT attempt to:
+// - import or type-check TypeScript modules
+// - detect hot reload or filesystem watch events
+// - enforce the plugin ABI (onLoad, beforeRequest, etc.)
 package plugins
 
 import (
@@ -17,7 +53,10 @@ type pluginSortKey struct {
 	name     string
 }
 
-// DiscoverIDs returns plugin ids in the same order as the Deno loader.
+// DiscoverIDs returns plugin IDs in Deno-loader order.
+//
+// Each ID is the plugin filename without the .ts extension. A missing
+// pluginsDir returns nil IDs and no error.
 func DiscoverIDs(pluginsDir string) ([]string, error) {
 	entries, err := os.ReadDir(pluginsDir)
 	if err != nil {

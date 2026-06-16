@@ -1,3 +1,9 @@
+/**
+ * Runtime service adapters exposed to plugins.
+ *
+ * Provides typed wrappers for fetch/cache/redis so plugins use stable service
+ * handles while runtime internals can evolve behind the interface.
+ */
 import type { GatewayContext } from "../shared/types.ts";
 import { createRedisClient } from "../infra/redis-client.ts";
 

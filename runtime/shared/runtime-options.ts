@@ -1,3 +1,9 @@
+/**
+ * Runtime CLI option parsing.
+ *
+ * Parses socket path, plugins directory, and pool size flags with sane defaults
+ * so runtime startup behavior is deterministic across run modes.
+ */
 const DEFAULT_SOCKET_PATH = "/tmp/conduit.sock";
 const DEFAULT_PLUGINS_DIR = "./plugins";
 const DEFAULT_POOL_SIZE = 4;

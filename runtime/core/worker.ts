@@ -1,4 +1,10 @@
 /// <reference lib="deno.worker" />
+/**
+ * Worker isolate message loop.
+ *
+ * Handles init and hook messages from the pool and returns correlated results
+ * or structured execution errors back to the parent thread.
+ */
 import { executeHook } from "./executor.ts";
 import { loadPlugins, type LoadedPlugin } from "../plugins/loader.ts";
 import type {

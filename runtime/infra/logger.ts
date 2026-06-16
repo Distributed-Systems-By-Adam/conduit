@@ -1,3 +1,9 @@
+/**
+ * Default plugin logger implementation.
+ *
+ * Emits plugin log events with a trace-aware prefix so request-scoped hook logs
+ * can be correlated in runtime output streams.
+ */
 import type { GatewayLogger } from "../shared/types.ts";
 
 export function createLogger(traceId?: string): GatewayLogger {
