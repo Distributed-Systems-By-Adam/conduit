@@ -2,7 +2,7 @@ import { assertEquals } from "jsr:@std/assert";
 import { WorkerPool } from "./pool.ts";
 import type { HookInput } from "../shared/types.ts";
 
-const PLUGINS_DIR = new URL("../plugins", import.meta.url).pathname;
+const PLUGINS_DIR = new URL("../../plugins", import.meta.url).pathname;
 const WORKER_URL = new URL("./worker.ts", import.meta.url);
 
 function authHookInput(token: string): HookInput {
