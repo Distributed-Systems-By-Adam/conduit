@@ -231,6 +231,40 @@ cp .env.example .env
 
 If your `beforeRequest` logic needs another external dependency (custom cache, SDK, verifier, etc.), you can still add it directly in plugin code (`npm:` or `jsr:` imports).
 
+Example (non-Redis): JWT verification with a third-party library:
+
+```typescript
+import type { GatewayContext } from "../runtime/types.ts";
+import { jwtVerify } from "npm:jose";
+
+const UNAUTHORIZED_STATUS = 401;
+
+function readBearerToken(ctx: GatewayContext): string {
+  const headers = ctx.request?.headers as Record<string, string> | undefined;
+  const authHeader = headers?.Authorization ?? "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return "";
+  }
+  return authHeader.slice("Bearer ".length).trim();
+}
+
+export default {
+  async beforeRequest(ctx: GatewayContext): Promise<void> {
+    const token = readBearerToken(ctx);
+    if (!token) {
+      ctx.reject!(UNAUTHORIZED_STATUS, "missing bearer token");
+    }
+
+    try {
+      const secret = new TextEncoder().encode("dev-secret");
+      await jwtVerify(token, secret);
+    } catch {
+      ctx.reject!(UNAUTHORIZED_STATUS, "invalid token");
+    }
+  },
+};
+```
+
 Recommended structure:
 
 - Keep top-level plugin files (`00N-*.ts`) focused on hook orchestration.
