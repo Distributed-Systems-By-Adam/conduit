@@ -67,13 +67,18 @@ func (pipeline *Pipeline) Handle(
 	request *http.Request,
 	matched *MatchedRoute,
 ) {
-	ctxMap, err := pipeline.buildCtxMap(request)
+	trace := newRequestTrace(newTraceID())
+	recorder := newStatusRecorder(writer)
+	request = request.WithContext(withRequestTrace(request.Context(), trace))
+	defer func() { trace.log(pipeline.logger, request, recorder.status()) }()
+
+	ctxMap, err := pipeline.buildCtxMap(request, trace.id)
 	if err != nil {
-		http.Error(writer, "bad request", http.StatusBadRequest)
+		http.Error(recorder, "bad request", http.StatusBadRequest)
 		return
 	}
 
-	proxyMatch, hookClient, shouldRunHooks, ok := pipeline.prepareHooks(writer, request, matched, ctxMap)
+	proxyMatch, hookClient, shouldRunHooks, ok := pipeline.prepareHooks(recorder, request, matched, ctxMap)
 	if !ok {
 		return
 	}
@@ -81,19 +86,20 @@ func (pipeline *Pipeline) Handle(
 		defer pipeline.pool.Release(hookClient)
 	}
 
-	captured, ok := pipeline.proxyUpstream(writer, request, proxyMatch, ctxMap, &hookClient, shouldRunHooks)
+	captured, ok := pipeline.proxyUpstream(recorder, request, proxyMatch, ctxMap, &hookClient, shouldRunHooks)
 	if !ok {
 		return
 	}
 
-	writeResponseFromCtx(writer, ctxMap, captured.Body)
+	writeResponseFromCtx(recorder, ctxMap, captured.Body)
 }
 
-func (pipeline *Pipeline) buildCtxMap(request *http.Request) (map[string]any, error) {
+func (pipeline *Pipeline) buildCtxMap(request *http.Request, traceID string) (map[string]any, error) {
 	snapshot, err := gctx.NewSnapshot(request, nil, pipeline.cfg.BodyThresholdBytes)
 	if err != nil {
 		return nil, err
 	}
+	snapshot.TraceID = traceID
 	return snapshot.ToMap(), nil
 }
 
@@ -140,7 +146,7 @@ func (pipeline *Pipeline) proxyUpstream(
 		return nil, false
 	}
 
-	captured, err := pipeline.proxy.Capture(request, proxyMatch)
+	captured, err := pipeline.captureUpstream(request, proxyMatch)
 	if err != nil {
 		http.Error(writer, "bad gateway", http.StatusBadGateway)
 		return nil, false
@@ -173,6 +179,17 @@ func (pipeline *Pipeline) proxyUpstream(
 	}
 
 	return captured, true
+}
+
+// captureUpstream proxies to the upstream and records the round-trip duration.
+func (pipeline *Pipeline) captureUpstream(
+	request *http.Request,
+	proxyMatch *MatchedRoute,
+) (*CapturedResponse, error) {
+	start := time.Now()
+	captured, err := pipeline.proxy.Capture(request, proxyMatch)
+	requestTraceFrom(request.Context()).recordUpstream(time.Since(start))
+	return captured, err
 }
 
 func (pipeline *Pipeline) acquireRuntimeClient(
@@ -234,7 +251,7 @@ func (pipeline *Pipeline) runHookChain(
 	var chainErr error
 
 	for _, pluginID := range pipeline.pluginIDs {
-		output, err := pipeline.roundTripHook(ctx, client, hook, pluginID, ctxMap)
+		output, err := pipeline.timedRoundTripHook(ctx, client, hook, pluginID, ctxMap)
 		if err != nil {
 			chainErr = err
 			pipeline.logger.Warn("hook round trip failed", "hook", hook, "plugin", pluginID, "error", err)

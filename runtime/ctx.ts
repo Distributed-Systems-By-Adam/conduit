@@ -81,16 +81,17 @@ class StateStoreImpl implements StateStore {
   }
 }
 
-function createLogger(): GatewayLogger {
+function createLogger(traceId?: string): GatewayLogger {
+  const prefix = traceId ? `[plugin ${traceId}]` : "[plugin]";
   return {
     info(message: string, meta?: unknown): void {
-      console.log("[plugin]", message, meta ?? "");
+      console.log(prefix, message, meta ?? "");
     },
     warn(message: string, meta?: unknown): void {
-      console.warn("[plugin]", message, meta ?? "");
+      console.warn(prefix, message, meta ?? "");
     },
     error(message: string, meta?: unknown): void {
-      console.error("[plugin]", message, meta ?? "");
+      console.error(prefix, message, meta ?? "");
     },
   };
 }
@@ -140,7 +141,7 @@ export function createHookContext(snapshot: ContextSnapshot): GatewayContext {
     user: snapshot.user,
     config: snapshot.config ?? {},
     traceId: snapshot.traceId,
-    log: createLogger(),
+    log: createLogger(snapshot.traceId),
     services: createServices(),
     reject: createReject(),
     forward: createForward(),

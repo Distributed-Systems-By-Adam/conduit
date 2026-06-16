@@ -15,6 +15,20 @@ type hookRoundTripResult struct {
 	err    error
 }
 
+// timedRoundTripHook runs one plugin hook and records its duration on the trace.
+func (pipeline *Pipeline) timedRoundTripHook(
+	ctx context.Context,
+	client *ipc.Client,
+	hook ipc.HookName,
+	pluginID string,
+	ctxMap map[string]any,
+) (*ipc.HookOutput, error) {
+	start := time.Now()
+	output, err := pipeline.roundTripHook(ctx, client, hook, pluginID, ctxMap)
+	requestTraceFrom(ctx).recordPlugin(string(hook), pluginID, time.Since(start))
+	return output, err
+}
+
 func (pipeline *Pipeline) roundTripHook(
 	ctx context.Context,
 	client *ipc.Client,

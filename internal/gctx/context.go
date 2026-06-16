@@ -16,6 +16,7 @@ type Snapshot struct {
 	User     map[string]any   `json:"user,omitempty"`
 	State    map[string]any   `json:"state"`
 	Config   map[string]any   `json:"config,omitempty"`
+	TraceID  string           `json:"traceId,omitempty"`
 }
 
 // RequestSnapshot holds inbound request fields plugins may read or patch.
