@@ -42,9 +42,19 @@ type ResponseSnapshot struct {
 }
 
 // NewSnapshot builds a ctx snapshot from an HTTP request and optional config.
-func NewSnapshot(request *http.Request, cfg map[string]any, bodyThresholdBytes int) (*Snapshot, error) {
+// Large or binary request bodies are offloaded to store and referenced by token
+// instead of being inlined; a nil store falls back to an unresolvable token.
+func NewSnapshot(
+	request *http.Request,
+	cfg map[string]any,
+	bodyThresholdBytes int,
+	store *BodyStore,
+) (*Snapshot, error) {
 	if bodyThresholdBytes <= 0 {
 		bodyThresholdBytes = defaultBodyThresholdBytes
+	}
+	if store == nil {
+		store = NewBodyStore()
 	}
 
 	snapshot := &Snapshot{
@@ -61,7 +71,7 @@ func NewSnapshot(request *http.Request, cfg map[string]any, bodyThresholdBytes i
 		Config: copyConfig(cfg),
 	}
 
-	if err := attachRequestBody(request, &snapshot.Request, bodyThresholdBytes); err != nil {
+	if err := attachRequestBody(request, &snapshot.Request, bodyThresholdBytes, store); err != nil {
 		return nil, err
 	}
 
@@ -82,7 +92,12 @@ func (snapshot *Snapshot) ToMap() map[string]any {
 	return result
 }
 
-func attachRequestBody(request *http.Request, reqSnapshot *RequestSnapshot, threshold int) error {
+func attachRequestBody(
+	request *http.Request,
+	reqSnapshot *RequestSnapshot,
+	threshold int,
+	store *BodyStore,
+) error {
 	if request.Body == nil {
 		return nil
 	}
@@ -99,7 +114,7 @@ func attachRequestBody(request *http.Request, reqSnapshot *RequestSnapshot, thre
 
 	contentType := request.Header.Get("Content-Type")
 	if len(bodyBytes) > threshold || !isTextLikeContentType(contentType) {
-		reqSnapshot.BodyRef = "stream://pending"
+		reqSnapshot.BodyRef = store.Put(bodyBytes)
 		reqSnapshot.BodySize = int64(len(bodyBytes))
 		reqSnapshot.ContentType = contentType
 		return nil

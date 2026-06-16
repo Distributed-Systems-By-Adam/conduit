@@ -15,6 +15,7 @@ import (
 // Pipeline orchestrates plugin hooks around upstream proxying.
 type Pipeline struct {
 	cfg         *config.Config
+	cfgView     map[string]any
 	pool        *ipc.Pool
 	proxy       *Proxy
 	pluginIDs   []string
@@ -44,6 +45,7 @@ func NewPipeline(cfg *config.Config, logger *slog.Logger) (*Pipeline, error) {
 
 	return &Pipeline{
 		cfg:         cfg,
+		cfgView:     cfg.PluginView(),
 		pool:        pool,
 		proxy:       NewProxy(),
 		pluginIDs:   pluginIDs,
@@ -72,13 +74,16 @@ func (pipeline *Pipeline) Handle(
 	request = request.WithContext(withRequestTrace(request.Context(), trace))
 	defer func() { trace.log(pipeline.logger, request, recorder.status()) }()
 
-	ctxMap, err := pipeline.buildCtxMap(request, trace.id)
+	bodyStore := gctx.NewBodyStore()
+	defer bodyStore.Release()
+
+	ctxMap, err := pipeline.buildCtxMap(request, trace.id, bodyStore)
 	if err != nil {
 		http.Error(recorder, "bad request", http.StatusBadRequest)
 		return
 	}
 
-	proxyMatch, hookClient, shouldRunHooks, ok := pipeline.prepareHooks(recorder, request, matched, ctxMap)
+	proxyMatch, hookClient, shouldRunHooks, ok := pipeline.prepareHooks(recorder, request, matched, ctxMap, bodyStore)
 	if !ok {
 		return
 	}
@@ -86,16 +91,20 @@ func (pipeline *Pipeline) Handle(
 		defer pipeline.pool.Release(hookClient)
 	}
 
-	captured, ok := pipeline.proxyUpstream(recorder, request, proxyMatch, ctxMap, &hookClient, shouldRunHooks)
+	captured, ok := pipeline.proxyUpstream(recorder, request, proxyMatch, ctxMap, &hookClient, shouldRunHooks, bodyStore)
 	if !ok {
 		return
 	}
 
-	writeResponseFromCtx(recorder, ctxMap, captured.Body)
+	writeResponseFromCtx(recorder, ctxMap, captured.Body, bodyStore)
 }
 
-func (pipeline *Pipeline) buildCtxMap(request *http.Request, traceID string) (map[string]any, error) {
-	snapshot, err := gctx.NewSnapshot(request, nil, pipeline.cfg.BodyThresholdBytes)
+func (pipeline *Pipeline) buildCtxMap(
+	request *http.Request,
+	traceID string,
+	bodyStore *gctx.BodyStore,
+) (map[string]any, error) {
+	snapshot, err := gctx.NewSnapshot(request, pipeline.cfgView, pipeline.cfg.BodyThresholdBytes, bodyStore)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +117,7 @@ func (pipeline *Pipeline) prepareHooks(
 	request *http.Request,
 	matched *MatchedRoute,
 	ctxMap map[string]any,
+	bodyStore *gctx.BodyStore,
 ) (*MatchedRoute, *ipc.Client, bool, bool) {
 	client, shouldRunHooks, unavailable := pipeline.acquireRuntimeClient(request.Context())
 	if unavailable {
@@ -122,7 +132,7 @@ func (pipeline *Pipeline) prepareHooks(
 			pipeline.logger.Warn("beforeRequest hook failed", "error", err)
 		}
 		if decision.reject != nil {
-			writeRejectResponse(writer, ctxMap, decision.reject)
+			writeRejectResponse(writer, ctxMap, decision.reject, bodyStore)
 			return nil, nil, false, false
 		}
 		if decision.forwardMatch != nil {
@@ -140,8 +150,9 @@ func (pipeline *Pipeline) proxyUpstream(
 	ctxMap map[string]any,
 	hookClient **ipc.Client,
 	shouldRunHooks bool,
+	bodyStore *gctx.BodyStore,
 ) (*CapturedResponse, bool) {
-	if err := applyRequestFromCtx(request, ctxMap); err != nil {
+	if err := applyRequestFromCtx(request, ctxMap, bodyStore); err != nil {
 		http.Error(writer, "bad request", http.StatusBadRequest)
 		return nil, false
 	}
@@ -158,12 +169,13 @@ func (pipeline *Pipeline) proxyUpstream(
 		captured.Headers,
 		captured.Body,
 		pipeline.cfg.BodyThresholdBytes,
+		bodyStore,
 	)
 
 	if shouldRunHooks {
 		refreshed := pipeline.refreshHookClient(request.Context(), *hookClient)
 		if refreshed == nil {
-			writeResponseFromCtx(writer, ctxMap, captured.Body)
+			writeResponseFromCtx(writer, ctxMap, captured.Body, bodyStore)
 			return captured, true
 		}
 		*hookClient = refreshed
@@ -173,7 +185,7 @@ func (pipeline *Pipeline) proxyUpstream(
 			pipeline.logger.Warn("afterResponse hook failed", "error", err)
 		}
 		if decision.reject != nil {
-			writeRejectResponse(writer, ctxMap, decision.reject)
+			writeRejectResponse(writer, ctxMap, decision.reject, bodyStore)
 			return nil, false
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"conduit/internal/config"
+	"conduit/internal/gctx"
 	"conduit/internal/ipc"
 )
 
@@ -20,7 +21,7 @@ func (err pipelineError) Error() string {
 	return string(err)
 }
 
-func applyRequestFromCtx(request *http.Request, ctx map[string]any) error {
+func applyRequestFromCtx(request *http.Request, ctx map[string]any, store *gctx.BodyStore) error {
 	requestSection, ok := ctx["request"].(map[string]any)
 	if !ok {
 		return nil
@@ -41,7 +42,26 @@ func applyRequestFromCtx(request *http.Request, ctx map[string]any) error {
 	if body, hasBody := requestSection["body"]; hasBody {
 		return setRequestBody(request, body)
 	}
-	return nil
+	return applyBodyRefToRequest(request, requestSection, store)
+}
+
+// applyBodyRefToRequest restores an offloaded request body from store when the
+// snapshot carries only a bodyRef. An unknown ref is left untouched, since the
+// original body reader was already restored when the snapshot was built.
+func applyBodyRefToRequest(
+	request *http.Request,
+	requestSection map[string]any,
+	store *gctx.BodyStore,
+) error {
+	ref, ok := requestSection["bodyRef"].(string)
+	if !ok || ref == "" {
+		return nil
+	}
+	body, found := store.Resolve(ref)
+	if !found {
+		return nil
+	}
+	return setRequestBody(request, body)
 }
 
 func encodeQuery(query map[string]any) string {
@@ -86,9 +106,14 @@ func encodeBody(body any) ([]byte, error) {
 	}
 }
 
-func writeRejectResponse(writer http.ResponseWriter, ctx map[string]any, reject *ipc.RejectInfo) {
+func writeRejectResponse(
+	writer http.ResponseWriter,
+	ctx map[string]any,
+	reject *ipc.RejectInfo,
+	store *gctx.BodyStore,
+) {
 	overlayRejectOntoCtx(ctx, reject)
-	writeResponseFromCtx(writer, ctx, nil)
+	writeResponseFromCtx(writer, ctx, nil, store)
 }
 
 func overlayRejectOntoCtx(ctx map[string]any, reject *ipc.RejectInfo) {
@@ -109,7 +134,12 @@ func overlayRejectOntoCtx(ctx map[string]any, reject *ipc.RejectInfo) {
 	}
 }
 
-func writeResponseFromCtx(writer http.ResponseWriter, ctx map[string]any, rawBody []byte) {
+func writeResponseFromCtx(
+	writer http.ResponseWriter,
+	ctx map[string]any,
+	rawBody []byte,
+	store *gctx.BodyStore,
+) {
 	responseSection, ok := ctx["response"].(map[string]any)
 	if !ok {
 		writer.WriteHeader(http.StatusOK)
@@ -123,7 +153,7 @@ func writeResponseFromCtx(writer http.ResponseWriter, ctx map[string]any, rawBod
 		writer.Header().Set(key, value)
 	}
 
-	body := bodyBytesFromCtx(responseSection, rawBody)
+	body := bodyBytesFromCtx(responseSection, rawBody, store)
 	writer.WriteHeader(status)
 	if len(body) > 0 {
 		_, _ = writer.Write(body)
@@ -160,17 +190,30 @@ func headersFromCtx(response map[string]any) map[string]string {
 	return headers
 }
 
-func bodyBytesFromCtx(response map[string]any, fallback []byte) []byte {
+func bodyBytesFromCtx(response map[string]any, fallback []byte, store *gctx.BodyStore) []byte {
 	if body, ok := response["body"]; ok {
 		encoded, err := encodeBody(body)
 		if err == nil {
 			return encoded
 		}
 	}
+	if resolved, ok := resolveResponseBodyRef(response, store); ok {
+		return resolved
+	}
 	if len(fallback) > 0 {
 		return fallback
 	}
 	return nil
+}
+
+// resolveResponseBodyRef returns the offloaded response body addressed by the
+// snapshot's bodyRef, when present and known to store.
+func resolveResponseBodyRef(response map[string]any, store *gctx.BodyStore) ([]byte, bool) {
+	ref, ok := response["bodyRef"].(string)
+	if !ok || ref == "" {
+		return nil, false
+	}
+	return store.Resolve(ref)
 }
 
 func matchedRouteFromForward(target string, route config.Route) (*MatchedRoute, error) {

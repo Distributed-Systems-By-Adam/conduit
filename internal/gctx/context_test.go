@@ -10,7 +10,7 @@ import (
 func TestNewSnapshotFromRequest(t *testing.T) {
 	request := httptestRequest(t, "POST", "/api/users?role=admin", `{"name":"alice"}`, "application/json")
 
-	snapshot, err := NewSnapshot(request, map[string]any{"env": "test"}, 65536)
+	snapshot, err := NewSnapshot(request, map[string]any{"env": "test"}, 65536, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -44,7 +44,8 @@ func TestNewSnapshotOmitsLargeBinaryBody(t *testing.T) {
 	largeBody := bytes.Repeat([]byte("x"), 70000)
 	request := httptestRequest(t, "PUT", "/upload", string(largeBody), "application/octet-stream")
 
-	snapshot, err := NewSnapshot(request, nil, 65536)
+	store := NewBodyStore()
+	snapshot, err := NewSnapshot(request, nil, 65536, store)
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -58,11 +59,19 @@ func TestNewSnapshotOmitsLargeBinaryBody(t *testing.T) {
 	if snapshot.Request.BodySize != int64(len(largeBody)) {
 		t.Fatalf("bodySize = %d, want %d", snapshot.Request.BodySize, len(largeBody))
 	}
+
+	resolved, found := store.Resolve(snapshot.Request.BodyRef)
+	if !found {
+		t.Fatalf("bodyRef %q should resolve in the store", snapshot.Request.BodyRef)
+	}
+	if !bytes.Equal(resolved, largeBody) {
+		t.Fatalf("resolved body length = %d, want %d", len(resolved), len(largeBody))
+	}
 }
 
 func TestSnapshotToMapRoundTrip(t *testing.T) {
 	request := httptestRequest(t, "GET", "/health", "", "")
-	snapshot, err := NewSnapshot(request, nil, 65536)
+	snapshot, err := NewSnapshot(request, nil, 65536, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -91,7 +100,7 @@ func httptestRequest(t *testing.T, method, target, body, contentType string) *ht
 
 func TestSnapshotJSONShape(t *testing.T) {
 	request := httptestRequest(t, "GET", "/x", "", "")
-	snapshot, err := NewSnapshot(request, nil, 65536)
+	snapshot, err := NewSnapshot(request, nil, 65536, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
