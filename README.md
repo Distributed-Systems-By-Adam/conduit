@@ -40,18 +40,20 @@ export default {
 Save the file, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
 Hot reload picks up plugin `.ts` file create/modify/remove events automatically; restart is only needed for runtime-level config or process changes.
 
-Types for `ctx` live in [`runtime/types.ts`](runtime/types.ts).
+Types for `ctx` live in `[runtime/types.ts](runtime/types.ts)`.
 
 ## Writing your first plugin
 
 Every plugin is a default export with one or more **lifecycle hooks**:
 
-| Hook | When it runs |
-|------|----------------|
-| `onLoad` | Once at startup — warm caches, read config |
-| `beforeRequest` | Before the request is proxied upstream |
-| `afterResponse` | After the upstream response is captured |
-| `onError` | When a hook in *this* plugin throws unexpectedly |
+
+| Hook            | When it runs                                     |
+| --------------- | ------------------------------------------------ |
+| `onLoad`        | Once at startup — warm caches, read config       |
+| `beforeRequest` | Before the request is proxied upstream           |
+| `afterResponse` | After the upstream response is captured          |
+| `onError`       | When a hook in *this* plugin throws unexpectedly |
+
 
 **Request flow:** all plugins' `beforeRequest` hooks (in filename order) → upstream proxy → all plugins' `afterResponse` hooks.
 
@@ -102,10 +104,10 @@ When a request has `traceId`, runtime and plugin logs are prefixed with `[trace:
 
 See the bundled examples for fuller patterns:
 
-- [`plugins/001-auth.ts`](plugins/001-auth.ts) — gate requests with a bearer token, populate `ctx.user`
-- [`plugins/002-logging.ts`](plugins/002-logging.ts) — log request start/finish and measure duration via `ctx.state`
-- [`plugins/003-header-rewrite.ts`](plugins/003-header-rewrite.ts) — rewrite response headers in `afterResponse`
-- [`plugins/004-route-control.ts`](plugins/004-route-control.ts) — reject blocked routes or forward selected routes in `beforeRequest`
+- `[plugins/001-auth.ts](plugins/001-auth.ts)` — gate requests with a bearer token, populate `ctx.user`
+- `[plugins/002-logging.ts](plugins/002-logging.ts)` — log request start/finish and measure duration via `ctx.state`
+- `[plugins/003-header-rewrite.ts](plugins/003-header-rewrite.ts)` — rewrite response headers in `afterResponse`
+- `[plugins/004-route-control.ts](plugins/004-route-control.ts)` — reject blocked routes or forward selected routes in `beforeRequest`
 
 ```bash
 # allowed (auth plugin sets user, logging plugin records it)
@@ -179,6 +181,59 @@ export default {
   },
 };
 ```
+
+## Adding plugin dependencies for prechecks
+
+For this project, the best default precheck example is Redis, because Redis is already available in the compose stack (`cache` profile) and `ctx.services.cache` is exposed in plugin context.
+
+Redis precheck example:
+
+```typescript
+import type { GatewayContext } from "../runtime/types.ts";
+
+const TOKEN_PREFIX = "session:";
+
+export default {
+  beforeRequest(ctx: GatewayContext): void {
+    const authHeader = (ctx.request?.headers as Record<string, string> | undefined)
+      ?.Authorization;
+    const token = authHeader?.replace("Bearer ", "").trim() ?? "";
+    if (!token) {
+      ctx.reject!(401, "missing token");
+    }
+
+    const cachedSession = ctx.services?.cache.get(`${TOKEN_PREFIX}${token}`);
+    if (!cachedSession) {
+      ctx.reject!(401, "invalid or expired session");
+    }
+  },
+};
+```
+
+To use Redis-backed caching in the runtime, set `CONDUIT_REDIS_URL` and start the optional Redis profile:
+
+```bash
+export CONDUIT_REDIS_URL=redis://localhost:6379
+docker compose --profile cache up --build
+```
+
+If your `beforeRequest` logic needs another external dependency (custom cache, SDK, verifier, etc.), you can still add it directly in plugin code (`npm:` or `jsr:` imports).
+
+Recommended structure:
+
+- Keep top-level plugin files (`00N-*.ts`) focused on hook orchestration.
+- Put dependency-heavy logic in folders like `plugins/lib/...` or `plugins/domain/...`.
+
+### Runtime permission note (important)
+
+Plugin dependencies that call external services need network permission in the Deno runtime.
+
+- In Docker sidecar mode, update the runtime `--allow-net=...` list in `[docker-compose.yml](docker-compose.yml)`.
+- In embedded mode, the allowlist is built by the supervisor from configured upstream hosts.
+
+If a dependency needs environment variables (API keys, endpoints), ensure the runtime is configured to allow and provide those env vars before relying on them.
+
+In short: adding a dependency is easy in plugin code, but external I/O also requires matching runtime permissions/config.
 
 ## Prerequisites
 
