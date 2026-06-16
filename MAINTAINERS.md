@@ -1,0 +1,233 @@
+# Conduit Maintainers Handbook
+
+> **Plugin author?** You don't need this file. Start with `README.md` — it covers everything in `./plugins` and the `ctx` API.
+>
+> This handbook is for engineers working on Conduit's **Go gateway core** or **Deno runtime internals**.
+
+---
+
+## Contents
+
+1. [System architecture](#1-system-architecture)
+2. [Repository map](#2-repository-map)
+3. [Local development and debugging](#3-local-development-and-debugging)
+4. [Configuration and environment](#4-configuration-and-environment)
+5. [Change playbooks](#5-change-playbooks)
+6. [Quality gates and definition of done](#6-quality-gates-and-definition-of-done)
+7. [Incident response](#7-incident-response)
+
+---
+
+## 1. System architecture
+
+Conduit is split into two runtime domains that communicate over a Unix socket:
+
+| Domain | Responsibility |
+|---|---|
+| **Go gateway / core** | HTTP ingress, routing, upstream selection, runtime supervision |
+| **Deno runtime** | Executes plugin hooks in a worker pool; serves requests over Unix socket |
+| **Plugin loader** | Discovers top-level plugin entries, validates ABI shape, runs `onLoad` |
+| **Transport layer** | Strict framing + worker protocol contracts between all three layers |
+
+```mermaid
+flowchart LR
+  client[Client Request] --> gateway[Go Gateway]
+  gateway --> supervisor[Runtime Supervisor]
+  supervisor --> runtimePool[Deno WorkerPool]
+  runtimePool --> pluginChain[Plugin Hooks]
+  pluginChain --> upstream[Upstream Service]
+  upstream --> pluginChain
+  pluginChain --> gateway
+  gateway --> client
+```
+
+### Boundaries you must preserve
+
+These are the invariants that keep Go, Deno, and plugin code independently evolvable. Violating them tends to cause subtle, hard-to-reproduce failures:
+
+- **Go core stays plugin-agnostic.** Go code must not rely on plugin implementation details.
+- **Transport contracts are backward-compatible.** `runtime/transport/worker_protocol.ts` is an internal ABI — change it only in lockstep with worker/pool code.
+- **Plugin context API is stable.** Existing plugin files in `plugins/` must continue to work across runtime changes.
+- **Hot reload must not break active requests.** Normal plugin edit cycles should be transparent to in-flight requests.
+- **Gateway owns routing; runtime owns execution.** Gateway selects the upstream; runtime executes hooks only.
+
+---
+
+## 2. Repository map
+
+Risk levels reflect how likely a change is to cause cross-cutting or silent failures.
+
+| Path | What lives here | Change risk |
+|---|---|---|
+| `internal/runtime/` | Go supervisor, runtime process lifecycle | 🟡 Restart/readiness logic is safe; startup compatibility is risky |
+| `internal/ipc/` | Gateway-side runtime client, wire-level JSON contracts | 🔴 Schema drift can silently corrupt request lifecycle state |
+| `runtime/core/` | Runtime entrypoint, worker pool, isolate lifecycle | 🟡 Pool internals are safe with tests; concurrency regressions are risky |
+| `runtime/plugins/` | Plugin discovery, ordering, ABI validation, hot reload watcher | 🟡 Loader improvements are safe; plugin compatibility breaks are risky |
+| `runtime/transport/` | IPC framing and worker message contracts | 🔴 Contract drift silently breaks gateway-runtime communication |
+| `runtime/context/` | Plugin context construction and exposed helpers/services | 🔴 Directly affects the plugin API surface |
+| `runtime/shared/` | Shared types and runtime options | 🔴 Exported types consumed by plugin authors |
+| `plugins/` | Example/reference plugins | 🟢 Safe to evolve; keep aligned with public plugin APIs |
+
+---
+
+## 3. Local development and debugging
+
+### Run modes
+
+**Default (embedded runtime):**
+
+```bash
+go run ./cmd/conduit -config conduit.config.json
+```
+
+**Docker sidecar mode:**
+
+```bash
+docker compose up --build
+
+# With optional Redis / Postgres helpers
+docker compose --profile cache --profile db up --build
+```
+
+### Tests
+
+```bash
+# Go
+go test ./...
+go test ./internal/runtime/...
+
+# Deno
+deno test runtime/core/pool_test.ts
+deno test runtime/patch/patch_test.ts
+```
+
+### Debugging entry points
+
+Start here when something breaks — each file owns a specific layer:
+
+| Symptom | File to inspect |
+|---|---|
+| Gateway / runtime lifecycle, backoff | `internal/runtime/supervisor.go` |
+| Runtime startup, listener loop | `runtime/core/main.ts` |
+| Isolate crash / replacement, request queuing | `runtime/core/pool.ts` |
+| Socket framing failures | `runtime/transport/ipc.ts` |
+| Worker contract mismatches | `runtime/transport/worker_protocol.ts` |
+| Plugin load ordering, ABI errors | `runtime/plugins/loader.ts` |
+
+### Hot reload caveats
+
+- Plugin file edits reload automatically through the runtime watcher — no gateway restart needed.
+- A **runtime restart is required** for permission or config changes (e.g. adding a new net allowlist scope).
+- In Docker sidecar mode, plugin/runtime mounts are read-only. If host mount state drifts, restart the containers.
+
+---
+
+## 4. Configuration and environment
+
+| Setting | Where it applies | Notes |
+|---|---|---|
+| `pluginPoolSize` (gateway config) | Gateway | Controls default worker isolate count |
+| `CONDUIT_PLUGIN_POOL_SIZE` (env) | Runtime / compose | Sets worker count in sidecar mode |
+| `CONDUIT_EXTERNAL_RUNTIME=true` (env) | Gateway | Disables embedded supervisor; expects external socket provider |
+| `CONDUIT_REDIS_URL` (env) | Runtime | Enables cache client wiring for plugin services |
+| `routes[].upstream` (gateway config) | Gateway | Drives `--allow-net` host allowlist generation in embedded mode |
+
+> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, and cache/backend endpoints.
+
+---
+
+## 5. Change playbooks
+
+### A) Add or change plugin context APIs
+
+**Files:** `runtime/context/`, `runtime/shared/types.ts`, `README.md`
+
+1. Update the runtime context builder and shared types together.
+2. Confirm existing sample plugins compile and run without changes.
+3. Verify no behavior regression for existing hooks: `onLoad`, `beforeRequest`, `afterResponse`, `onError`.
+
+**Backward compat:** additive context fields are safe. Renaming or removing context members is a **breaking plugin API change** and requires migration guidance in `README.md`.
+
+---
+
+### B) Adjust runtime pool or worker behavior
+
+**Files:** `runtime/core/pool.ts`, `runtime/core/worker.ts`, `runtime/core/main.ts`, `runtime/core/pool_test.ts`
+
+1. Cover queueing, acquire, and release semantics in tests.
+2. Verify broken-worker replacement behavior remains stable.
+3. Smoke test multiple concurrent requests through the full gateway stack.
+
+**Backward compat:** hook execution semantics and per-request isolation guarantees must be preserved.
+
+---
+
+### C) Update transport protocol or IPC contracts
+
+**Files:** `runtime/transport/ipc.ts`, `runtime/transport/worker_protocol.ts`, `internal/runtime/` (Go client side)
+
+1. Keep message framing and size limits consistent across Go and Deno.
+2. Confirm gateway and runtime agree on payload schema end-to-end.
+3. Verify error paths for malformed or closed connections.
+
+**Backward compat:** any protocol schema change requires a **coordinated gateway + runtime update** — these cannot be deployed independently.
+
+---
+
+### D) Edit plugin loader or hot-reload behavior
+
+**Files:** `runtime/plugins/loader.ts`, `runtime/plugins/plugin-watcher.ts`, `plugins/`
+
+1. Confirm plugin ordering behavior is deterministic.
+2. Confirm ABI validation errors surface actionable messages.
+3. Verify create/modify/remove file events each correctly rehydrate runtime state.
+
+**Backward compat:** loader strictness changes can invalidate previously accepted plugin files — document this explicitly in the PR.
+
+---
+
+## 6. Quality gates and definition of done
+
+### Required before merge
+
+- [ ] `go test ./...` passes
+- [ ] Deno tests pass for all touched runtime areas
+- [ ] At least one sample request path smoke-tested through the full plugin chain
+- [ ] No unintentional break to `runtime/shared/types.ts` or the `ctx` context surface
+- [ ] Log and failure messages remain actionable for operators
+- [ ] Any gateway/runtime contract updates verified end-to-end in both Go and Deno
+- [ ] Reviewer can follow rollback strategy from PR notes without asking the author
+
+### Definition of done guardrails
+
+- Every behavior change is covered by an automated test **or** an explicit, reproducible manual smoke test.
+- Cross-process changes (`internal/runtime/`, `internal/ipc/`, `runtime/transport/`, `runtime/core/`) include compatibility verification notes.
+- Operational impact on startup, supervision, transport, or reload behavior is documented here.
+- Plugin-facing API impact is documented in `README.md` with migration guidance.
+- Failure modes are deterministic: timeout, retry, and error behavior is explicit and visible in logs.
+
+---
+
+## 7. Incident response
+
+### First response by symptom
+
+| Symptom | Where to look |
+|---|---|
+| Runtime not ready at startup | Supervisor logs, socket path state; check Deno availability and permissions |
+| Plugin crashes or hook failures | Runtime logs; identify offending plugin/hook; verify loader and worker replacement |
+| Startup / config mismatch | Compare gateway config (`pluginPoolSize`, routes) vs runtime args/env (`--pool-size`, net allowlist) |
+| Sidecar connectivity issues | Verify `CONDUIT_EXTERNAL_RUNTIME`, shared socket mount, and runtime listener path match |
+
+### Log locations
+
+- **Gateway (Go):** supervisor lifecycle events
+- **Runtime (Deno):** startup, connection errors, worker and plugin execution failures
+
+### Escalation checklist
+
+Before escalating, gather:
+
+1. Reproduce with a **minimal plugin set** to isolate the layer.
+2. Capture the failing request + relevant config/env snapshot.
+3. Identify which layer is at fault: protocol, pool lifecycle, loader/hot reload, or plugin contract.
