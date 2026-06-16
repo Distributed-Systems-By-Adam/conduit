@@ -1,6 +1,6 @@
-import { WorkerPool } from "./pool.ts";
-import { logRuntime, logRuntimeError } from "./runtime-logger.ts";
-import type { RuntimeOptions } from "./runtime-options.ts";
+import { WorkerPool } from "../core/pool.ts";
+import { logRuntime, logRuntimeError } from "../infra/runtime-logger.ts";
+import type { RuntimeOptions } from "../shared/runtime-options.ts";
 
 const RELOAD_DEBOUNCE_MS = 250;
 

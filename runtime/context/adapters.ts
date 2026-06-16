@@ -1,4 +1,4 @@
-import type { ResponseBuilder, StateStore } from "../types.ts";
+import type { ResponseBuilder, StateStore } from "../shared/types.ts";
 import { asRecord, isRecord } from "./object-utils.ts";
 
 /** Response builder backed by a plain record the patch layer can diff. */

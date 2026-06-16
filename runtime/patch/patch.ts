@@ -43,7 +43,7 @@
  * - normalize or validate payload correctness
  * - preserve prototype/class information
  */
-import type { ContextSnapshot } from "./types.ts";
+import type { ContextSnapshot } from "../shared/types.ts";
 
 type PlainRecord = Record<string, unknown>;
 

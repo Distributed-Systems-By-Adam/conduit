@@ -1,4 +1,4 @@
-import type { GatewayLogger } from "../types.ts";
+import type { GatewayLogger } from "../shared/types.ts";
 
 export function createLogger(traceId?: string): GatewayLogger {
   const prefix = traceId ? `[trace:${traceId}]` : "[plugin]";

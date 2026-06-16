@@ -1,8 +1,8 @@
-import { serveConnection } from "./ipc.ts";
-import { createPluginWatcher } from "./plugin-watcher.ts";
+import { serveConnection } from "../transport/ipc.ts";
+import { createPluginWatcher } from "../plugins/plugin-watcher.ts";
 import { WorkerPool } from "./pool.ts";
-import { logRuntime, logRuntimeError } from "./runtime-logger.ts";
-import { parseArgs } from "./runtime-options.ts";
+import { logRuntime, logRuntimeError } from "../infra/runtime-logger.ts";
+import { parseArgs } from "../shared/runtime-options.ts";
 
 async function main(): Promise<void> {
   const options = parseArgs(Deno.args);

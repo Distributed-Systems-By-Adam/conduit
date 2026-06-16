@@ -1,5 +1,5 @@
 /** Message contract between the WorkerPool (main thread) and plugin isolates. */
-import type { HookInput, HookOutput } from "./types.ts";
+import type { HookInput, HookOutput } from "../shared/types.ts";
 
 /** Sent once after spawn to make a worker load its plugins. */
 export interface InitRequest {

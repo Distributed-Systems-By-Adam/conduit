@@ -1,5 +1,5 @@
-import type { HookInput, HookOutput } from "./types.ts";
-import { WorkerPool } from "./pool.ts";
+import type { HookInput, HookOutput } from "../shared/types.ts";
+import { WorkerPool } from "../core/pool.ts";
 
 const FRAME_HEADER_SIZE = 4;
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;

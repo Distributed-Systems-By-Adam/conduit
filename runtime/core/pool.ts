@@ -1,9 +1,9 @@
-import type { HookInput, HookOutput } from "./types.ts";
+import type { HookInput, HookOutput } from "../shared/types.ts";
 import type {
   HookRequest,
   InitRequest,
   WorkerToPoolMessage,
-} from "./worker_protocol.ts";
+} from "../transport/worker_protocol.ts";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;

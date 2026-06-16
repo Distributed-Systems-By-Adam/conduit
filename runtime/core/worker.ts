@@ -1,12 +1,12 @@
 /// <reference lib="deno.worker" />
 import { executeHook } from "./executor.ts";
-import { loadPlugins, type LoadedPlugin } from "./loader.ts";
+import { loadPlugins, type LoadedPlugin } from "../plugins/loader.ts";
 import type {
   HookRequest,
   InitRequest,
   PoolToWorkerMessage,
   WorkerToPoolMessage,
-} from "./worker_protocol.ts";
+} from "../transport/worker_protocol.ts";
 
 let plugins: LoadedPlugin[] = [];
 

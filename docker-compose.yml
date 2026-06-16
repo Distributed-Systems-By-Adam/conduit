@@ -26,7 +26,7 @@ services:
       - --allow-read=/app/runtime,/app/plugins,/tmp
       - --allow-write=/tmp
       - --allow-net=upstream:3001
-      - /app/runtime/main.ts
+      - /app/runtime/core/main.ts
       - --socket-path
       - /tmp/conduit.sock
       - --plugins-dir

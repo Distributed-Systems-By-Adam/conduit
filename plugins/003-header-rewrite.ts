@@ -1,7 +1,7 @@
 /**
  * Example: rewrite/add response headers in afterResponse.
  */
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const POWERED_BY_HEADER = "X-Powered-By";
 const GATEWAY_HEADER = "X-Conduit-Gateway";

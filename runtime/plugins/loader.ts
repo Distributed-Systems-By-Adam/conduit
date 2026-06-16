@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createLoadContext } from "./ctx/index.ts";
-import type { GatewayContext } from "./types.ts";
+import { createLoadContext } from "../context/index.ts";
+import type { GatewayContext } from "../shared/types.ts";
 
 const numericPrefixPattern = /^(\d+)-.+\.ts$/;
 

@@ -1,7 +1,7 @@
 /**
  * Example: route-based control flow with reject + forward.
  */
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const BLOCKED_PREFIX = "/internal";
 const FORWARD_PREFIX = "/beta";

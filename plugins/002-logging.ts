@@ -12,7 +12,7 @@
  * ctx.reject() is intentional control flow, not an error.
  */
 
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const STARTED_AT_MS = "startedAtMs";
 

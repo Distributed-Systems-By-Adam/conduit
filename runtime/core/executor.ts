@@ -5,15 +5,15 @@ import type {
   HookInput,
   HookOutput,
   RejectInfo,
-} from "./types.ts";
+} from "../shared/types.ts";
 import {
   createHookContext,
   ForwardSignal,
   RejectSignal,
   toContextSnapshot,
-} from "./ctx/index.ts";
-import { findPlugin, type LoadedPlugin } from "./loader.ts";
-import { computePatch, deepClone } from "./patch.ts";
+} from "../context/index.ts";
+import { findPlugin, type LoadedPlugin } from "../plugins/loader.ts";
+import { computePatch, deepClone } from "../patch/patch.ts";
 
 const CONTINUE: HookOutput = { action: "continue", ctxPatch: {} };
 

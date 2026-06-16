@@ -1,10 +1,10 @@
-import type { ContextSnapshot, GatewayContext } from "../types.ts";
+import type { ContextSnapshot, GatewayContext } from "../shared/types.ts";
 import {
   createResponseBuilder,
   createStateStore,
   toBackingData,
 } from "./adapters.ts";
-import { createLogger } from "./logger.ts";
+import { createLogger } from "../infra/logger.ts";
 import { freezeRequest } from "./object-utils.ts";
 import {
   createForward,

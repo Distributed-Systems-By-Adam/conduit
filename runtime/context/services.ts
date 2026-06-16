@@ -1,5 +1,5 @@
-import type { GatewayContext } from "../types.ts";
-import { createRedisClient } from "./redis-client.ts";
+import type { GatewayContext } from "../shared/types.ts";
+import { createRedisClient } from "../infra/redis-client.ts";
 
 const memoryCache = new Map<string, unknown>();
 

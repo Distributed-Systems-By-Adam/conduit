@@ -21,7 +21,7 @@ This starts the gateway on `:8080` and boots the Deno plugin runtime, which hot-
 Create `plugins/003-hello.ts`:
 
 ```typescript
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 export default {
   beforeRequest(ctx: GatewayContext): void {
@@ -40,7 +40,7 @@ export default {
 Save the file, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
 Hot reload picks up plugin `.ts` file create/modify/remove events automatically; restart is only needed for runtime-level config or process changes.
 
-Types for `ctx` live in `[runtime/types.ts](runtime/types.ts)`.
+Types for `ctx` live in `[runtime/shared/types.ts](runtime/shared/types.ts)`.
 
 ## Writing your first plugin
 
@@ -155,7 +155,7 @@ Use this pattern to implement per-service policy checks in plugins (Redis lookup
 Typical policy plugin sketch:
 
 ```typescript
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const USER_PREFIX = "/user-service/";
 const ADMIN_PREFIX = "/admin-service/";
@@ -199,7 +199,7 @@ In short: write plugins for Deno semantics to keep dependencies lightweight and 
 Redis precheck example:
 
 ```typescript
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const TOKEN_PREFIX = "session:";
 
@@ -244,7 +244,7 @@ If your `beforeRequest` logic needs another external dependency (custom cache, S
 Example (non-Redis): JWT verification with a third-party library:
 
 ```typescript
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 import { jwtVerify } from "npm:jose";
 
 const UNAUTHORIZED_STATUS = 401;
@@ -307,7 +307,7 @@ Plugin authors working against a shared or Docker-hosted gateway may only need D
 
 ```bash
 go test ./...
-deno test runtime/patch_test.ts
+deno test runtime/patch/patch_test.ts
 ```
 
 ## Docker

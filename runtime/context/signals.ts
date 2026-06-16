@@ -1,4 +1,4 @@
-import type { GatewayContext } from "../types.ts";
+import type { GatewayContext } from "../shared/types.ts";
 
 export class RejectSignal extends Error {
   constructor(

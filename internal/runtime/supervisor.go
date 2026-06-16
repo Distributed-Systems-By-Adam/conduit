@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	runtimeEntrypoint      = "runtime/main.ts"
+	runtimeEntrypoint      = "runtime/core/main.ts"
 	readinessPollInterval  = 50 * time.Millisecond
 	readinessTimeout       = 15 * time.Second
 	initialRestartBackoff  = 100 * time.Millisecond
