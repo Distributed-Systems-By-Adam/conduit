@@ -1,4 +1,4 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals } from "jsr:@std/assert";
 import { computePatch } from "./patch.ts";
 
 Deno.test("computePatch captures header additions and deletions", () => {
