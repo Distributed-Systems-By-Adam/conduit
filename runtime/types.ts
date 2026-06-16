@@ -1,6 +1,10 @@
 /** Wire types shared between Go (internal/ipc) and the Deno runtime. */
 
-export type HookName = "beforeRequest" | "afterResponse" | "onError";
+/**
+ * Request hooks Go drives over the wire. `onLoad` and `onError` are local
+ * lifecycle hooks handled inside the runtime, never sent as a HookInput.
+ */
+export type HookName = "beforeRequest" | "afterResponse";
 
 export type HookAction = "continue" | "reject" | "modify" | "forward";
 
