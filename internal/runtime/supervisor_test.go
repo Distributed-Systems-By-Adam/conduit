@@ -30,11 +30,12 @@ func TestSupervisorRestartsAfterCrash(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		SocketPath:    socketPath,
-		PluginsDir:    pluginsDir,
-		HookTimeoutMs: 100,
-		HardCeilingMs: 200,
-		FailPolicy:    config.FailPolicyClosed,
+		SocketPath:     socketPath,
+		PluginsDir:     pluginsDir,
+		HookTimeoutMs:  100,
+		HardCeilingMs:  200,
+		PluginPoolSize: 2,
+		FailPolicy:     config.FailPolicyClosed,
 	}
 
 	supervisor := runtime.NewSupervisor(cfg, slog.Default())

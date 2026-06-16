@@ -16,6 +16,7 @@ const (
 	defaultHookTimeoutMs      = 100
 	defaultHardCeilingMs      = 200
 	defaultBodyThresholdBytes = 65536
+	defaultPluginPoolSize     = 4
 	defaultFailPolicy         = FailPolicyClosed
 )
 
@@ -42,6 +43,7 @@ type Config struct {
 	HookTimeoutMs      int        `json:"hookTimeoutMs"`
 	HardCeilingMs      int        `json:"hardCeilingMs"`
 	BodyThresholdBytes int        `json:"bodyThresholdBytes"`
+	PluginPoolSize     int        `json:"pluginPoolSize"`
 	FailPolicy         FailPolicy `json:"failPolicy"`
 	Routes             []Route    `json:"routes"`
 }
@@ -85,6 +87,9 @@ func applyDefaults(cfg *Config) {
 	if cfg.BodyThresholdBytes == 0 {
 		cfg.BodyThresholdBytes = defaultBodyThresholdBytes
 	}
+	if cfg.PluginPoolSize == 0 {
+		cfg.PluginPoolSize = defaultPluginPoolSize
+	}
 	if cfg.FailPolicy == "" {
 		cfg.FailPolicy = defaultFailPolicy
 	}
@@ -107,6 +112,9 @@ func validate(cfg *Config) error {
 
 	if cfg.BodyThresholdBytes <= 0 {
 		errs = append(errs, errors.New("bodyThresholdBytes must be positive"))
+	}
+	if cfg.PluginPoolSize <= 0 {
+		errs = append(errs, errors.New("pluginPoolSize must be positive"))
 	}
 
 	errs = append(errs, validateRoutes(cfg.Routes)...)

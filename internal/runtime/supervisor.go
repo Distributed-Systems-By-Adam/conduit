@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -327,6 +328,7 @@ func buildDenoArgs(cfg *config.Config, entrypoint, pluginsDir string) []string {
 		entrypoint,
 		"--socket-path", cfg.SocketPath,
 		"--plugins-dir", pluginsDir,
+		"--pool-size", strconv.Itoa(cfg.PluginPoolSize),
 	)
 }
 

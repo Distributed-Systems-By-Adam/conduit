@@ -36,7 +36,7 @@ func NewPipeline(cfg *config.Config, logger *slog.Logger) (*Pipeline, error) {
 
 	var pool *ipc.Pool
 	if len(pluginIDs) > 0 {
-		pool, err = ipc.NewPool(cfg.SocketPath, 0)
+		pool, err = ipc.NewPool(cfg.SocketPath, cfg.PluginPoolSize)
 		if err != nil {
 			return nil, err
 		}

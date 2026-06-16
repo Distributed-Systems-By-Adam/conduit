@@ -5,6 +5,7 @@
   "hookTimeoutMs": 100,
   "hardCeilingMs": 200,
   "bodyThresholdBytes": 65536,
+  "pluginPoolSize": 4,
   "failPolicy": "closed",
   "routes": []
 }
