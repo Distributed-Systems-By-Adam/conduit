@@ -4,6 +4,7 @@ import { WorkerPool } from "./pool.ts";
 const FRAME_HEADER_SIZE = 4;
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_POOL_SIZE = 4;
+const RELOAD_DEBOUNCE_MS = 250;
 
 interface RuntimeOptions {
   socketPath: string;
@@ -104,13 +105,100 @@ async function serveConnection(conn: Deno.Conn, pool: WorkerPool): Promise<void>
   }
 }
 
+function shouldReloadPlugins(event: Deno.FsEvent): boolean {
+  if (event.kind === "any") {
+    return true;
+  }
+  if (event.kind === "create" || event.kind === "modify" || event.kind === "remove") {
+    return event.paths.some((path) => path.endsWith(".ts"));
+  }
+  return false;
+}
+
+function logRuntime(message: string, meta?: unknown): void {
+  if (meta === undefined) {
+    console.log(`[runtime] ${message}`);
+    return;
+  }
+  console.log(`[runtime] ${message}`, meta);
+}
+
+function logRuntimeError(message: string, error: unknown): void {
+  console.error(`[runtime] ${message}`, error);
+}
+
+function createPluginWatcher(
+  options: RuntimeOptions,
+  readPool: () => WorkerPool,
+  replacePool: (pool: WorkerPool) => void,
+): void {
+  let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let reloadInFlight = false;
+  const watcher = Deno.watchFs(options.pluginsDir, { recursive: false });
+
+  const scheduleReload = (): void => {
+    if (reloadTimer !== null) {
+      clearTimeout(reloadTimer);
+    }
+    reloadTimer = setTimeout(() => {
+      reloadTimer = null;
+      void reloadPlugins();
+    }, RELOAD_DEBOUNCE_MS);
+  };
+
+  const reloadPlugins = async (): Promise<void> => {
+    if (reloadInFlight) {
+      return;
+    }
+    reloadInFlight = true;
+    try {
+      logRuntime("plugin change detected, reloading worker pool");
+      const nextPool = await WorkerPool.create(
+        options.poolSize,
+        options.pluginsDir,
+        new URL("./worker.ts", import.meta.url),
+      );
+      const previousPool = readPool();
+      replacePool(nextPool);
+      previousPool.close();
+      logRuntime("hot reload complete");
+    } catch (error) {
+      logRuntimeError("hot reload failed, keeping previous plugin pool", error);
+    } finally {
+      reloadInFlight = false;
+    }
+  };
+
+  void (async () => {
+    try {
+      for await (const event of watcher) {
+        if (shouldReloadPlugins(event)) {
+          scheduleReload();
+        }
+      }
+    } catch (error) {
+      logRuntimeError("plugin watcher stopped", error);
+    }
+  })();
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(Deno.args);
-  const workerUrl = new URL("./worker.ts", import.meta.url);
-  const pool = await WorkerPool.create(options.poolSize, options.pluginsDir, workerUrl);
-  console.log(
+  let pool = await WorkerPool.create(
+    options.poolSize,
+    options.pluginsDir,
+    new URL("./worker.ts", import.meta.url),
+  );
+  logRuntime(
     `conduit runtime listening on ${options.socketPath} ` +
       `(plugins: ${options.pluginsDir}, isolates: ${options.poolSize})`,
+  );
+  createPluginWatcher(
+    options,
+    () => pool,
+    (nextPool) => {
+      pool = nextPool;
+    },
   );
 
   const listener = Deno.listen({
@@ -120,14 +208,14 @@ async function main(): Promise<void> {
 
   for await (const conn of listener) {
     serveConnection(conn, pool).catch((error) => {
-      console.error("serve connection failed:", error);
+      logRuntimeError("serve connection failed", error);
     });
   }
 }
 
 if (import.meta.main) {
   main().catch((error) => {
-    console.error("runtime failed:", error);
+    logRuntimeError("runtime failed", error);
     Deno.exit(1);
   });
 }

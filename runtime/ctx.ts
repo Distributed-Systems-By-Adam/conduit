@@ -24,6 +24,15 @@ export class ForwardSignal extends Error {
 }
 
 const memoryCache = new Map<string, unknown>();
+const REDIS_URL_ENV = "CONDUIT_REDIS_URL";
+
+interface RedisClientLike {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<unknown>;
+  del(key: string): Promise<unknown>;
+}
+
+let redisClientPromise: Promise<RedisClientLike | null> | null = null;
 
 /** Response builder backed by a plain record the patch layer can diff. */
 class ResponseBuilderImpl implements ResponseBuilder {
@@ -82,7 +91,7 @@ class StateStoreImpl implements StateStore {
 }
 
 function createLogger(traceId?: string): GatewayLogger {
-  const prefix = traceId ? `[plugin ${traceId}]` : "[plugin]";
+  const prefix = traceId ? `[trace:${traceId}]` : "[plugin]";
   return {
     info(message: string, meta?: unknown): void {
       console.log(prefix, message, meta ?? "");
@@ -96,7 +105,56 @@ function createLogger(traceId?: string): GatewayLogger {
   };
 }
 
+function createRedisClient(): Promise<RedisClientLike | null> {
+  if (redisClientPromise) {
+    return redisClientPromise;
+  }
+  const redisUrl = readRedisUrlFromEnv();
+  if (!redisUrl) {
+    redisClientPromise = Promise.resolve(null);
+    return redisClientPromise;
+  }
+  redisClientPromise = import("npm:redis")
+    .then(async ({ createClient }) => {
+      const client = createClient({ url: redisUrl });
+      await client.connect();
+      return client as RedisClientLike;
+    })
+    .catch((error) => {
+      console.error(`[runtime] failed to connect redis (${REDIS_URL_ENV})`, error);
+      return null;
+    });
+  return redisClientPromise;
+}
+
+function readRedisUrlFromEnv(): string | undefined {
+  try {
+    return Deno.env.get(REDIS_URL_ENV);
+  } catch {
+    return undefined;
+  }
+}
+
+function toCachePayload(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+function fromCachePayload<T>(payload: string): T | undefined {
+  try {
+    return JSON.parse(payload) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function runSafely(task: Promise<unknown>): void {
+  void task.catch((error) => {
+    console.error("[runtime] redis cache operation failed", error);
+  });
+}
+
 function createServices(): GatewayContext["services"] {
+  const redisClient = createRedisClient();
   return {
     http: {
       async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -104,16 +162,47 @@ function createServices(): GatewayContext["services"] {
       },
     },
     cache: {
-       get<T = unknown>(key: string): T | undefined {
-        return memoryCache.get(key) as T | undefined;
+      get<T = unknown>(key: string): T | undefined {
+        const memoryValue = memoryCache.get(key) as T | undefined;
+        if (memoryValue !== undefined) {
+          return memoryValue;
+        }
+        runSafely(redisClient.then(async (client) => {
+          if (!client) {
+            return;
+          }
+          const payload = await client.get(key);
+          if (payload === null) {
+            return;
+          }
+          const parsed = fromCachePayload<T>(payload);
+          if (parsed !== undefined) {
+            memoryCache.set(key, parsed);
+          }
+        }));
+        return undefined;
       },
-       set(key: string, value: unknown): void {
+      set(key: string, value: unknown): void {
         memoryCache.set(key, value);
+        const payload = toCachePayload(value);
+        runSafely(redisClient.then(async (client) => {
+          if (!client) {
+            return;
+          }
+          await client.set(key, payload);
+        }));
       },
       delete(key: string): void {
         memoryCache.delete(key);
+        runSafely(redisClient.then(async (client) => {
+          if (!client) {
+            return;
+          }
+          await client.del(key);
+        }));
       },
     },
+    redis: redisClient,
   };
 }
 

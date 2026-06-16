@@ -14,7 +14,7 @@ cd conduit
 go run ./cmd/conduit -config conduit.config.json
 ```
 
-This starts the gateway on `:8080` and boots the Deno plugin runtime, which loads everything in `./plugins` once at startup. (Hot reload is not implemented yet — restart the gateway to pick up plugin changes.) You only need this running so you can try plugins locally — the gateway itself is not what you customize.
+This starts the gateway on `:8080` and boots the Deno plugin runtime, which hot-reloads plugins when `.ts` files change in `./plugins`. You only need this running so you can try plugins locally — the gateway itself is not what you customize.
 
 ### 2. Write a plugin (this is the main workflow)
 
@@ -38,6 +38,7 @@ export default {
 ```
 
 Restart the gateway to load the new plugin, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
+Hot reload picks up plugin edits automatically; restart is only needed for runtime-level config or process changes.
 
 Types for `ctx` live in [`runtime/types.ts`](runtime/types.ts).
 
@@ -66,6 +67,8 @@ Every plugin is a default export with one or more **lifecycle hooks**:
 - `ctx.reject(status, message)` — stop the pipeline and return an HTTP error
 - `ctx.forward(target)` — proxy to a different upstream URL instead
 - `ctx.services` — `http` and `cache` helpers for side effects inside hooks
+
+When a request has `traceId`, runtime and plugin logs are prefixed with `[trace:<id>]` for grouped CLI scanning.
 
 `ctx.reject()` is intentional control flow, not an error. `onError` is for unexpected throws.
 
@@ -129,3 +132,5 @@ Start optional dependencies when needed:
 ```bash
 docker compose --profile cache --profile db up --build
 ```
+
+To optionally wire plugin cache writes to Redis from the runtime, set `CONDUIT_REDIS_URL` for the runtime process (for example `redis://localhost:6379`).

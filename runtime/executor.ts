@@ -104,7 +104,7 @@ async function handleHookError(
 ): Promise<HookOutput> {
   const onErrorFn = plugin.module.onError;
   if (typeof onErrorFn !== "function") {
-    console.error(`plugin ${input.pluginId} ${input.hook} failed:`, error);
+    console.error(formatTracePrefix(input), `plugin ${input.pluginId} ${input.hook} failed:`, error);
     return { ...CONTINUE };
   }
 
@@ -135,11 +135,15 @@ function onErrorExecutionToOutput(input: HookInput, execution: HookExecution): H
     case "forward":
       return { action: "forward", ctxPatch: {}, forward: execution.forward };
     case "failed":
-      console.error(`plugin ${input.pluginId} onError failed:`, execution.error);
+      console.error(formatTracePrefix(input), `plugin ${input.pluginId} onError failed:`, execution.error);
       return { ...CONTINUE };
     case "completed":
       return { ...CONTINUE };
   }
+}
+
+function formatTracePrefix(input: HookInput): string {
+  return input.ctx.traceId ? `[trace:${input.ctx.traceId}]` : "[trace:unknown]";
 }
 
 function buildOutput(

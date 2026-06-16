@@ -19,7 +19,7 @@ async function handleInit(request: InitRequest): Promise<void> {
     plugins = await loadPlugins(request.pluginsDir);
     post({ type: "ready", pluginCount: plugins.length });
   } catch (error) {
-    post({ type: "init-error", message: errorMessage(error) });
+    post({ type: "init-error", message: `plugin load failed: ${errorMessage(error)}` });
   }
 }
 
@@ -33,7 +33,13 @@ async function handleHookRequest(request: HookRequest): Promise<void> {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) {
+    if (error.stack) {
+      return error.stack;
+    }
+    return error.message;
+  }
+  return String(error);
 }
 
 self.onmessage = (event: MessageEvent<PoolToWorkerMessage>): void => {
