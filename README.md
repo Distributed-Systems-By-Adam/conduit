@@ -217,6 +217,18 @@ export CONDUIT_REDIS_URL=redis://localhost:6379
 docker compose --profile cache up --build
 ```
 
+Password-protected Redis URL format:
+
+```bash
+export CONDUIT_REDIS_URL=redis://:yourpassword@localhost:6379
+```
+
+For team setup, copy [`.env.example`](.env.example) to `.env` and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
 If your `beforeRequest` logic needs another external dependency (custom cache, SDK, verifier, etc.), you can still add it directly in plugin code (`npm:` or `jsr:` imports).
 
 Recommended structure:
