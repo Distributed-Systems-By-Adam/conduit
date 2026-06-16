@@ -37,8 +37,8 @@ export default {
 };
 ```
 
-Restart the gateway to load the new plugin, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
-Hot reload picks up plugin edits automatically; restart is only needed for runtime-level config or process changes.
+Save the file, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
+Hot reload picks up plugin `.ts` file create/modify/remove events automatically; restart is only needed for runtime-level config or process changes.
 
 Types for `ctx` live in [`runtime/types.ts`](runtime/types.ts).
 
@@ -76,6 +76,8 @@ See the bundled examples for fuller patterns:
 
 - [`plugins/001-auth.ts`](plugins/001-auth.ts) — gate requests with a bearer token, populate `ctx.user`
 - [`plugins/002-logging.ts`](plugins/002-logging.ts) — log request start/finish and measure duration via `ctx.state`
+- [`plugins/003-header-rewrite.ts`](plugins/003-header-rewrite.ts) — rewrite response headers in `afterResponse`
+- [`plugins/004-route-control.ts`](plugins/004-route-control.ts) — reject blocked routes or forward selected routes in `beforeRequest`
 
 ```bash
 # allowed (auth plugin sets user, logging plugin records it)
@@ -123,11 +125,17 @@ Services:
 - `core`: Go gateway container (includes Deno tooling).
 - `runtime`: Deno runtime sidecar container.
 - `upstream`: mock upstream service used by route examples.
-- `redis` (profile `cache`) and `postgres` (profile `db`) are optional.
+- `redis` (profile `cache`) and `postgres` (profile `db`) are optional plugin-dev helpers; the gateway core does not require them.
 
 `core` runs with `CONDUIT_EXTERNAL_RUNTIME=true` and uses `conduit.docker.config.json` so it connects to the sidecar socket at `/tmp/conduit.sock`.
 
-Start optional dependencies when needed:
+Set runtime isolate count to match `pluginPoolSize` (default `4`):
+
+```bash
+export CONDUIT_PLUGIN_POOL_SIZE=4
+```
+
+Start optional dependencies only when needed:
 
 ```bash
 docker compose --profile cache --profile db up --build
