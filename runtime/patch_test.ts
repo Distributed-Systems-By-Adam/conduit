@@ -24,6 +24,24 @@ Deno.test("computePatch captures header additions and deletions", () => {
   });
 });
 
+Deno.test("computePatch preserves explicit empty-string header values", () => {
+  const original = {
+    request: {
+      headers: { "x-mode": "verbose" } as Record<string, string>,
+      query: {} as Record<string, string>,
+    },
+  };
+  const mutated = {
+    request: {
+      headers: { "x-mode": "" } as Record<string, string>,
+      query: {} as Record<string, string>,
+    },
+  };
+
+  const patch = computePatch(original, mutated);
+  assertEquals(patch.request?.headers, { "x-mode": "" });
+});
+
 Deno.test("computePatch replaces body wholesale", () => {
   const original = {
     request: {

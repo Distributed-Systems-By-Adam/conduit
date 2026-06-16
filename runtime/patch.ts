@@ -1,139 +1,168 @@
+/**
+ * Context diff/patch engine (runtime IPC contract)
+ *
+ * PURPOSE
+ * This module defines the only supported way to transfer mutated execution
+ * context from isolated plugin workers back to the host runtime.
+ *
+ * Plugin hooks execute against a cloned ContextSnapshot. After execution,
+ * we must transmit only the minimal delta required to update the parent
+ * context.
+ *
+ * Sending full snapshots is intentionally avoided due to:
+ * - large request/response bodies (potentially MB-scale)
+ * - worker → host serialization overhead
+ * - unnecessary bandwidth for unchanged fields
+ *
+ * DESIGN GOAL
+ * Produce a deterministic, minimal, and loss-aware patch representation
+ * that can be safely applied to reconstruct the mutated context.
+ *
+ * PATCH MODEL
+ * The patch is a partial ContextSnapshot with the following semantics:
+ *
+ * - Omitted fields → unchanged
+ * - Explicit fields → overwritten with mutated value
+ * - Missing object keys → represented as `null` (tombstone / deletion)
+ *
+ * IMPORTANT INVARIANTS
+ * - Patch is shallow at section level (request/response/state/user)
+ * - Only explicitly diffed fields are included
+ * - Equality is structural but intentionally shallow for performance
+ * - Body fields are treated as opaque values (no deep diffing)
+ *
+ * NOTE ON DELETIONS
+ * `null` is used to represent key deletion inside record-like objects.
+ * This is required because omission alone cannot distinguish:
+ * - "unchanged"
+ * - "deleted"
+ *
+ * SAFETY MODEL
+ * This diff is loss-aware but deterministic. It does NOT attempt to:
+ * - deep diff nested objects beyond shallow record fields
+ * - normalize or validate payload correctness
+ * - preserve prototype/class information
+ */
 import type { ContextSnapshot } from "./types.ts";
 
-/** Deep-clones a JSON-serializable value. */
+type PlainRecord = Record<string, unknown>;
+
 export function deepClone<T>(value: T): T {
   return structuredClone(value);
 }
 
-/** Computes a ctxPatch describing changes from original to mutated per note §6.1. */
+/**
+ * Computes a ctxPatch describing changes from original to mutated per note §6.1.
+ *
+ * Patch semantics:
+ * - unchanged fields are omitted
+ * - changed fields are set to the mutated value
+ * - deleted keys in map/plain-record fields are encoded as null
+ */
 export function computePatch(
   original: ContextSnapshot,
   mutated: ContextSnapshot,
 ): ContextSnapshot {
   const patch: ContextSnapshot = {};
 
-  const requestPatch = diffRequestSection(
-    asRecord(original.request),
-    asRecord(mutated.request),
+  const request = diffRequest(
+    toSnapshotRecord(original.request),
+    toSnapshotRecord(mutated.request),
   );
-  if (requestPatch) {
-    patch.request = requestPatch;
-  }
+  if (request) patch.request = request;
 
-  const responsePatch = diffResponseSection(
-    asRecord(original.response),
-    asRecord(mutated.response),
+  const response = diffResponse(
+    toSnapshotRecord(original.response),
+    toSnapshotRecord(mutated.response),
   );
-  if (responsePatch) {
-    patch.response = responsePatch;
-  }
+  if (response) patch.response = response;
 
-  const statePatch = diffRecordSection(
-    asRecord(original.state),
-    asRecord(mutated.state),
+  const state = diffRecord(
+    toSnapshotRecord(original.state),
+    toSnapshotRecord(mutated.state),
   );
-  if (statePatch) {
-    patch.state = statePatch;
-  }
+  if (state) patch.state = state;
 
-  const userPatch = diffRecordSection(
-    asRecord(original.user),
-    asRecord(mutated.user),
+  const user = diffRecord(
+    toSnapshotRecord(original.user),
+    toSnapshotRecord(mutated.user),
   );
-  if (userPatch) {
-    patch.user = userPatch;
-  }
+  if (user) patch.user = user;
 
   return patch;
 }
 
-function diffRequestSection(
+// ---- Section differs --------------------------------------------------------
+
+function diffRequest(
   original: ContextSnapshot,
   mutated: ContextSnapshot,
 ): ContextSnapshot | undefined {
-  return diffObjectSection(original, mutated, {
-    scalarKeys: ["method", "path", "bodyRef", "bodySize", "contentType"],
-    stringMapKeys: ["headers", "query"],
-    bodyKey: "body",
+  return diffSection(original, mutated, {
+    scalars: ["method", "path", "bodyRef", "bodySize", "contentType"],
+    stringMaps: ["headers", "query"],
+    bodies: ["body"],
   });
 }
 
-function diffResponseSection(
+function diffResponse(
   original: ContextSnapshot,
   mutated: ContextSnapshot,
 ): ContextSnapshot | undefined {
-  return diffObjectSection(original, mutated, {
-    scalarKeys: ["status", "bodyRef", "bodySize", "contentType"],
-    stringMapKeys: ["headers"],
-    bodyKey: "body",
+  return diffSection(original, mutated, {
+    scalars: ["status", "bodyRef", "bodySize", "contentType"],
+    stringMaps: ["headers"],
+    bodies: ["body"],
   });
 }
 
-interface ObjectSectionRules {
-  scalarKeys: string[];
-  stringMapKeys: string[];
-  bodyKey: string;
+interface SectionRules {
+  scalars: string[];
+  stringMaps: string[];
+  bodies: string[];
 }
 
-function diffObjectSection(
+function diffSection(
   original: ContextSnapshot,
   mutated: ContextSnapshot,
-  rules: ObjectSectionRules,
+  { scalars, stringMaps, bodies }: SectionRules,
 ): ContextSnapshot | undefined {
   const patch: ContextSnapshot = {};
 
-  for (const key of rules.scalarKeys) {
-    if (!valuesEqual(original[key], mutated[key])) {
+  for (const key of scalars) {
+    if (!Object.is(original[key], mutated[key])) {
       patch[key] = mutated[key];
     }
   }
 
-  for (const key of rules.stringMapKeys) {
-    const mapPatch = diffStringMap(
-      asStringMap(original[key]),
-      asStringMap(mutated[key]),
-    );
-    if (mapPatch) {
-      patch[key] = mapPatch;
+  for (const key of stringMaps) {
+    const diff = diffStringMap(toStringMap(original[key]), toStringMap(mutated[key]));
+    if (diff) patch[key] = diff;
+  }
+
+  for (const key of bodies) {
+    // Body values use the same record-level equality semantics as other values.
+    if (!areRecordValuesEqual(original[key], mutated[key])) {
+      patch[key] = mutated[key];
     }
   }
 
-  if (!valuesEqual(original[rules.bodyKey], mutated[rules.bodyKey])) {
-    patch[rules.bodyKey] = mutated[rules.bodyKey];
-  }
-
-  return Object.keys(patch).length > 0 ? patch : undefined;
+  return nonEmpty(patch);
 }
 
-function diffRecordSection(
+function diffRecord(
   original: ContextSnapshot,
   mutated: ContextSnapshot,
 ): ContextSnapshot | undefined {
   const patch: ContextSnapshot = {};
-  const keys = new Set([
-    ...Object.keys(original),
-    ...Object.keys(mutated),
-  ]);
+  const keys = new Set([...Object.keys(original), ...Object.keys(mutated)]);
 
   for (const key of keys) {
-    const originalValue = original[key];
-    const mutatedValue = mutated[key];
-
-    if (valuesEqual(originalValue, mutatedValue)) {
-      continue;
-    }
-
-    if (!(key in mutated)) {
-      patch[key] = null;
-      continue;
-    }
-
-    patch[key] = Array.isArray(mutatedValue)
-      ? mutatedValue
-      : mutatedValue;
+    if (areRecordValuesEqual(original[key], mutated[key])) continue;
+    patch[key] = hasOwnKey(mutated, key) ? mutated[key] : null;
   }
 
-  return Object.keys(patch).length > 0 ? patch : undefined;
+  return nonEmpty(patch);
 }
 
 function diffStringMap(
@@ -144,35 +173,48 @@ function diffStringMap(
   const keys = new Set([...Object.keys(original), ...Object.keys(mutated)]);
 
   for (const key of keys) {
-    const originalValue = original[key];
-    const mutatedValue = mutated[key];
-    if (originalValue === mutatedValue) {
-      continue;
+    if (original[key] !== mutated[key]) {
+      patch[key] = hasOwnKey(mutated, key) ? mutated[key] : null;
     }
-    patch[key] = mutatedValue ?? null;
   }
 
-  return Object.keys(patch).length > 0 ? patch : undefined;
+  return nonEmpty(patch);
 }
 
-function asRecord(value: unknown): ContextSnapshot {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as ContextSnapshot;
-  }
-  return {};
+// ---- Helpers ----------------------------------------------------------------
+
+function areRecordValuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
+
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+
+  return leftKeys.every((k) => k in right && Object.is(left[k], right[k]));
 }
 
-function asStringMap(value: unknown): Record<string, string> {
-  const record = asRecord(value);
+function isPlainRecord(value: unknown): value is PlainRecord {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function toSnapshotRecord(value: unknown): ContextSnapshot {
+  // Non-plain-record inputs are normalized to empty records to keep diffing
+  // total and avoid throwing inside the runtime hot path.
+  return isPlainRecord(value) ? (value as ContextSnapshot) : {};
+}
+
+function hasOwnKey(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function toStringMap(value: unknown): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const [key, item] of Object.entries(record)) {
-    if (typeof item === "string") {
-      result[key] = item;
-    }
+  for (const [key, item] of Object.entries(toSnapshotRecord(value))) {
+    if (typeof item === "string") result[key] = item;
   }
   return result;
 }
 
-function valuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+function nonEmpty<T extends object>(obj: T): T | undefined {
+  return Object.keys(obj).length > 0 ? obj : undefined;
 }
