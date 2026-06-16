@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createLoadContext } from "./ctx.ts";
+import { createLoadContext } from "./ctx/index.ts";
 import type { GatewayContext } from "./types.ts";
 
 const numericPrefixPattern = /^(\d+)-.+\.ts$/;
@@ -67,9 +67,15 @@ export async function loadPlugins(pluginsDir: string): Promise<LoadedPlugin[]> {
 }
 
 /** Enforces the plugin ABI: a default export object exposing only known hooks. */
-function validatePluginModule(filename: string, defaultExport: unknown): PluginModule {
+function validatePluginModule(
+  filename: string,
+  defaultExport: unknown,
+): PluginModule {
   if (!isPluginObject(defaultExport)) {
-    throw new PluginValidationError(filename, "missing a default export object");
+    throw new PluginValidationError(
+      filename,
+      "missing a default export object",
+    );
   }
   assertOnlyKnownHooks(filename, defaultExport);
   assertHooksAreCallable(filename, defaultExport);
@@ -80,7 +86,10 @@ function isPluginObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function assertOnlyKnownHooks(filename: string, module: Record<string, unknown>): void {
+function assertOnlyKnownHooks(
+  filename: string,
+  module: Record<string, unknown>,
+): void {
   const unknownKeys = Object.keys(module).filter(
     (key) => !ALLOWED_HOOK_KEYS.has(key),
   );
@@ -92,10 +101,16 @@ function assertOnlyKnownHooks(filename: string, module: Record<string, unknown>)
   }
 }
 
-function assertHooksAreCallable(filename: string, module: Record<string, unknown>): void {
+function assertHooksAreCallable(
+  filename: string,
+  module: Record<string, unknown>,
+): void {
   for (const key of Object.keys(module)) {
     if (typeof module[key] !== "function") {
-      throw new PluginValidationError(filename, `hook "${key}" must be a function`);
+      throw new PluginValidationError(
+        filename,
+        `hook "${key}" must be a function`,
+      );
     }
   }
 }

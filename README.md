@@ -186,6 +186,16 @@ export default {
 
 For this project, the best default precheck example is Redis, because Redis is already available in the compose stack (`cache` profile) and `ctx.services.cache` is exposed in plugin context.
 
+### Deno-first dependency policy
+
+Plugins run in the Conduit Deno runtime, not a Node runtime.
+
+- Prefer `jsr:` packages first.
+- Use `npm:` packages when needed and when they are compatible with Deno runtime execution.
+- Avoid CommonJS/Node-only patterns in plugins (for example `require(...)` and assumptions about Node process/runtime globals).
+
+In short: write plugins for Deno semantics to keep dependencies lightweight and predictable.
+
 Redis precheck example:
 
 ```typescript

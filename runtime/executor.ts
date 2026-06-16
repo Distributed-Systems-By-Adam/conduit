@@ -11,7 +11,7 @@ import {
   ForwardSignal,
   RejectSignal,
   toContextSnapshot,
-} from "./ctx.ts";
+} from "./ctx/index.ts";
 import { findPlugin, type LoadedPlugin } from "./loader.ts";
 import { computePatch, deepClone } from "./patch.ts";
 
@@ -63,14 +63,20 @@ async function safeExecute(
   }
 }
 
-function resolveHookFn(plugin: LoadedPlugin, hook: HookInput["hook"]): HookFn | undefined {
+function resolveHookFn(
+  plugin: LoadedPlugin,
+  hook: HookInput["hook"],
+): HookFn | undefined {
   const candidate = plugin.module[hook];
   return typeof candidate === "function" ? (candidate as HookFn) : undefined;
 }
 
 function classifyThrow(error: unknown): HookExecution {
   if (error instanceof RejectSignal) {
-    return { outcome: "reject", reject: { status: error.status, message: error.message } };
+    return {
+      outcome: "reject",
+      reject: { status: error.status, message: error.message },
+    };
   }
   if (error instanceof ForwardSignal) {
     return { outcome: "forward", forward: { target: error.target } };
@@ -89,9 +95,15 @@ function resolveExecution(
     case "completed":
       return buildOutput("continue", baseline, ctx);
     case "reject":
-      return { ...buildOutput("reject", baseline, ctx), reject: execution.reject };
+      return {
+        ...buildOutput("reject", baseline, ctx),
+        reject: execution.reject,
+      };
     case "forward":
-      return { ...buildOutput("forward", baseline, ctx), forward: execution.forward };
+      return {
+        ...buildOutput("forward", baseline, ctx),
+        forward: execution.forward,
+      };
     case "failed":
       return handleHookError(plugin, input, execution.error);
   }
@@ -104,7 +116,11 @@ async function handleHookError(
 ): Promise<HookOutput> {
   const onErrorFn = plugin.module.onError;
   if (typeof onErrorFn !== "function") {
-    console.error(formatTracePrefix(input), `plugin ${input.pluginId} ${input.hook} failed:`, error);
+    console.error(
+      formatTracePrefix(input),
+      `plugin ${input.pluginId} ${input.hook} failed:`,
+      error,
+    );
     return { ...CONTINUE };
   }
 
@@ -128,14 +144,21 @@ async function safeRunOnError(
   }
 }
 
-function onErrorExecutionToOutput(input: HookInput, execution: HookExecution): HookOutput {
+function onErrorExecutionToOutput(
+  input: HookInput,
+  execution: HookExecution,
+): HookOutput {
   switch (execution.outcome) {
     case "reject":
       return { action: "reject", ctxPatch: {}, reject: execution.reject };
     case "forward":
       return { action: "forward", ctxPatch: {}, forward: execution.forward };
     case "failed":
-      console.error(formatTracePrefix(input), `plugin ${input.pluginId} onError failed:`, execution.error);
+      console.error(
+        formatTracePrefix(input),
+        `plugin ${input.pluginId} onError failed:`,
+        execution.error,
+      );
       return { ...CONTINUE };
     case "completed":
       return { ...CONTINUE };
