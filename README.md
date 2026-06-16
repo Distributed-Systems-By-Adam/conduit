@@ -55,7 +55,35 @@ Every plugin is a default export with one or more **lifecycle hooks**:
 
 **Request flow:** all plugins' `beforeRequest` hooks (in filename order) → upstream proxy → all plugins' `afterResponse` hooks.
 
-**Filename order:** prefix files with numbers — `001-auth.ts` runs before `002-logging.ts`.
+**Filename order:** prefix files with numbers when order matters — `001-auth.ts` runs before `002-logging.ts`.
+
+- Prefixes are recommended for predictable ordering (`001-`, `002-`, `003-`, ...).
+- Prefixes are optional if ordering truly does not matter.
+- Without prefixes, files still load and run in lexical filename order.
+
+**Plugin folder organization (recommended):**
+
+- Keep plugin **entry files** at the top level of `./plugins` (for example `001-auth.ts`).
+- It is safe to create folders for shared code and organization (for example `plugins/lib`, `plugins/domain`, `plugins/shared`).
+- Import helpers from those folders into top-level entry plugins.
+- Files inside subfolders are helper modules by default; top-level `.ts` files are what Conduit loads as plugin entries.
+
+Example layout:
+
+```text
+plugins/
+  001-auth.ts
+  002-logging.ts
+  003-header-rewrite.ts
+  lib/
+    auth/
+      token.ts
+    http/
+      headers.ts
+  domain/
+    tenant/
+      policy.ts
+```
 
 **Shared data on `ctx`:**
 
