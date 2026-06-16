@@ -115,6 +115,71 @@ curl -H 'Authorization: Bearer dev-token' http://localhost:8080/your-route
 curl http://localhost:8080/your-route
 ```
 
+## Multi-service routing example
+
+You can route multiple backend services behind one gateway and run the same plugin chain before forwarding.
+
+Example services:
+
+- `user-service:2001`
+- `admin-service:2002`
+- `chat-service:2003`
+
+Example route config:
+
+```json
+{
+  "listen": ":8080",
+  "pluginsDir": "./plugins",
+  "pluginPoolSize": 4,
+  "routes": [
+    { "path": "/user-service/*", "upstream": "http://user-service:2001" },
+    { "path": "/admin-service/*", "upstream": "http://admin-service:2002" },
+    { "path": "/chat-service/*", "upstream": "http://chat-service:2003" }
+  ]
+}
+```
+
+How requests flow:
+
+1. Request hits gateway (`:8080`), e.g. `/user-service/profile`.
+2. All `beforeRequest` hooks run in plugin file order (`001`, `002`, ...).
+3. If checks pass, gateway proxies once to the matched upstream (`user-service:2001` here).
+4. All `afterResponse` hooks run in the same plugin order.
+5. Final response returns to client.
+
+Use this pattern to implement per-service policy checks in plugins (Redis lookups, hash/signature verification, role checks, tenant policy, and so on).
+
+Typical policy plugin sketch:
+
+```typescript
+import type { GatewayContext } from "../runtime/types.ts";
+
+const USER_PREFIX = "/user-service/";
+const ADMIN_PREFIX = "/admin-service/";
+const CHAT_PREFIX = "/chat-service/";
+
+function readPath(ctx: GatewayContext): string {
+  const path = ctx.request?.path;
+  return typeof path === "string" ? path : "/";
+}
+
+export default {
+  beforeRequest(ctx: GatewayContext): void {
+    const path = readPath(ctx);
+
+    if (path.startsWith(ADMIN_PREFIX)) {
+      // Example: strict admin checks (redis/session/hash/role)
+      // ctx.reject(403, "admin check failed");
+    } else if (path.startsWith(USER_PREFIX)) {
+      // Example: user checks
+    } else if (path.startsWith(CHAT_PREFIX)) {
+      // Example: chat checks
+    }
+  },
+};
+```
+
 ## Prerequisites
 
 To **write plugins**, you need:
