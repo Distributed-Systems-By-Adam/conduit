@@ -3,7 +3,7 @@
  *
  * Filename prefix `001-` controls order — this runs before `002-logging.ts`.
  *
- * ctx shape (see runtime/types.ts):
+ * ctx shape (see runtime/shared/types.ts):
  *   request  — inbound HTTP snapshot (method, path, headers, query, body)
  *   user     — set here; later plugins can read it
  *   state    — shared bag for data across hooks in the same request
@@ -13,7 +13,7 @@
  *   curl -H 'Authorization: Bearer dev-token' http://localhost:8080/your-route
  */
 
-import type { GatewayContext } from "../runtime/types.ts";
+import type { GatewayContext } from "../runtime/shared/types.ts";
 
 const VALID_BEARER_TOKEN = "dev-token";
 const BEARER_PREFIX = "Bearer ";

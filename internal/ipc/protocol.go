@@ -13,13 +13,16 @@ const (
 	maxMessageBytes = 16 * 1024 * 1024
 )
 
-// HookName identifies which plugin lifecycle hook to run.
+// HookName identifies which plugin request hook Go drives over the wire.
+//
+// onError is intentionally absent: it runs inside the Deno runtime, scoped to
+// the plugin whose hook threw, because the thrown Error object is only available
+// there and is not serialized across the IPC boundary. Go must not drive it.
 type HookName string
 
 const (
 	HookBeforeRequest HookName = "beforeRequest"
 	HookAfterResponse HookName = "afterResponse"
-	HookOnError       HookName = "onError"
 )
 
 // Action describes how Go should proceed after a hook completes.

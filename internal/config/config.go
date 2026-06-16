@@ -16,6 +16,7 @@ const (
 	defaultHookTimeoutMs      = 100
 	defaultHardCeilingMs      = 200
 	defaultBodyThresholdBytes = 65536
+	defaultPluginPoolSize     = 4
 	defaultFailPolicy         = FailPolicyClosed
 )
 
@@ -42,8 +43,48 @@ type Config struct {
 	HookTimeoutMs      int        `json:"hookTimeoutMs"`
 	HardCeilingMs      int        `json:"hardCeilingMs"`
 	BodyThresholdBytes int        `json:"bodyThresholdBytes"`
+	PluginPoolSize     int        `json:"pluginPoolSize"`
 	FailPolicy         FailPolicy `json:"failPolicy"`
 	Routes             []Route    `json:"routes"`
+}
+
+// pluginConfigView is the subset of gateway configuration exposed to plugins
+// via ctx.config. Internal transport details (the IPC socket path) are
+// intentionally omitted so plugins cannot depend on them.
+type pluginConfigView struct {
+	Listen             string     `json:"listen"`
+	PluginsDir         string     `json:"pluginsDir"`
+	PluginPoolSize     int        `json:"pluginPoolSize"`
+	HookTimeoutMs      int        `json:"hookTimeoutMs"`
+	HardCeilingMs      int        `json:"hardCeilingMs"`
+	BodyThresholdBytes int        `json:"bodyThresholdBytes"`
+	FailPolicy         FailPolicy `json:"failPolicy"`
+}
+
+// PluginView returns the plugin-facing configuration map injected into ctx.config.
+func (cfg *Config) PluginView() map[string]any {
+	view := pluginConfigView{
+		Listen:             cfg.Listen,
+		PluginsDir:         cfg.PluginsDir,
+		PluginPoolSize:     cfg.PluginPoolSize,
+		HookTimeoutMs:      cfg.HookTimeoutMs,
+		HardCeilingMs:      cfg.HardCeilingMs,
+		BodyThresholdBytes: cfg.BodyThresholdBytes,
+		FailPolicy:         cfg.FailPolicy,
+	}
+	return structToMap(view)
+}
+
+func structToMap(value any) map[string]any {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return map[string]any{}
+	}
+	result := map[string]any{}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return map[string]any{}
+	}
+	return result
 }
 
 // Load reads, unmarshals, applies defaults, and validates configuration from path.
@@ -85,6 +126,9 @@ func applyDefaults(cfg *Config) {
 	if cfg.BodyThresholdBytes == 0 {
 		cfg.BodyThresholdBytes = defaultBodyThresholdBytes
 	}
+	if cfg.PluginPoolSize == 0 {
+		cfg.PluginPoolSize = defaultPluginPoolSize
+	}
 	if cfg.FailPolicy == "" {
 		cfg.FailPolicy = defaultFailPolicy
 	}
@@ -107,6 +151,9 @@ func validate(cfg *Config) error {
 
 	if cfg.BodyThresholdBytes <= 0 {
 		errs = append(errs, errors.New("bodyThresholdBytes must be positive"))
+	}
+	if cfg.PluginPoolSize <= 0 {
+		errs = append(errs, errors.New("pluginPoolSize must be positive"))
 	}
 
 	errs = append(errs, validateRoutes(cfg.Routes)...)

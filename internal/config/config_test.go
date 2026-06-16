@@ -31,6 +31,9 @@ func TestLoadDefaultConfig(t *testing.T) {
 	if cfg.BodyThresholdBytes != 65536 {
 		t.Errorf("BodyThresholdBytes = %d, want 65536", cfg.BodyThresholdBytes)
 	}
+	if cfg.PluginPoolSize != 4 {
+		t.Errorf("PluginPoolSize = %d, want 4", cfg.PluginPoolSize)
+	}
 	if cfg.FailPolicy != FailPolicyClosed {
 		t.Errorf("FailPolicy = %q, want closed", cfg.FailPolicy)
 	}
@@ -52,6 +55,9 @@ func TestLoadAppliesDefaultsForPartialConfig(t *testing.T) {
 	}
 	if cfg.FailPolicy != defaultFailPolicy {
 		t.Errorf("FailPolicy = %q, want %q", cfg.FailPolicy, defaultFailPolicy)
+	}
+	if cfg.PluginPoolSize != defaultPluginPoolSize {
+		t.Errorf("PluginPoolSize = %d, want %d", cfg.PluginPoolSize, defaultPluginPoolSize)
 	}
 }
 

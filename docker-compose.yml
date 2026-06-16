@@ -17,17 +17,22 @@ services:
   runtime:
     image: denoland/deno:2.1.4
     working_dir: /app
+    environment:
+      CONDUIT_PLUGIN_POOL_SIZE: ${CONDUIT_PLUGIN_POOL_SIZE:-4}
+      CONDUIT_REDIS_URL: ${CONDUIT_REDIS_URL:-}
     command:
       - deno
       - run
       - --allow-read=/app/runtime,/app/plugins,/tmp
       - --allow-write=/tmp
-      - --allow-net
-      - /app/runtime/main.ts
+      - --allow-net=upstream:3001
+      - /app/runtime/core/main.ts
       - --socket-path
       - /tmp/conduit.sock
       - --plugins-dir
       - /app/plugins
+      - --pool-size
+      - ${CONDUIT_PLUGIN_POOL_SIZE:-4}
     volumes:
       - ./runtime:/app/runtime:ro
       - ./plugins:/app/plugins:ro
@@ -44,12 +49,14 @@ services:
   redis:
     image: redis:7-alpine
     profiles: ["cache"]
+    # Optional helper service for plugin-level cache persistence.
     ports:
       - "6379:6379"
 
   postgres:
     image: postgres:16-alpine
     profiles: ["db"]
+    # Optional helper service for plugin experiments; not required by core runtime.
     environment:
       POSTGRES_USER: conduit
       POSTGRES_PASSWORD: conduit
