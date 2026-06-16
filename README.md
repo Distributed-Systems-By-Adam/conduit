@@ -14,7 +14,7 @@ cd conduit
 go run ./cmd/conduit -config conduit.config.json
 ```
 
-This starts the gateway on `:8080`, boots the Deno plugin runtime, and watches `./plugins` for your code. You only need this running so you can try plugins locally — the gateway itself is not what you customize.
+This starts the gateway on `:8080` and boots the Deno plugin runtime, which loads everything in `./plugins` once at startup. (Hot reload is not implemented yet — restart the gateway to pick up plugin changes.) You only need this running so you can try plugins locally — the gateway itself is not what you customize.
 
 ### 2. Write a plugin (this is the main workflow)
 
@@ -37,7 +37,7 @@ export default {
 };
 ```
 
-Restart the gateway (or rely on your dev workflow) and send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
+Restart the gateway to load the new plugin, then send a request. Your `beforeRequest` hook runs before the upstream call; `afterResponse` runs after, with `ctx.response` populated.
 
 Types for `ctx` live in [`runtime/types.ts`](runtime/types.ts).
 

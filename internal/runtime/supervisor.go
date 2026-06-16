@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,22 +304,50 @@ func buildDenoCommand(cfg *config.Config) (*exec.Cmd, error) {
 		return nil, fmt.Errorf("resolve plugins dir: %w", err)
 	}
 
+	args := buildDenoArgs(cfg, entrypoint, pluginsDir)
+	return exec.Command(denoPath, args...), nil
+}
+
+func buildDenoArgs(cfg *config.Config, entrypoint, pluginsDir string) []string {
 	runtimeDir := filepath.Dir(entrypoint)
 	socketDir := filepath.Dir(cfg.SocketPath)
 	allowRead := stringsJoinUnique(runtimeDir, pluginsDir, socketDir)
-	allowWrite := socketDir
 
 	args := []string{
 		"run",
 		"--allow-read=" + allowRead,
-		"--allow-write=" + allowWrite,
-		"--allow-net",
+		"--allow-write=" + socketDir,
+	}
+
+	if netAllowList := buildNetAllowList(cfg); netAllowList != "" {
+		args = append(args, "--allow-net="+netAllowList)
+	}
+
+	return append(args,
 		entrypoint,
 		"--socket-path", cfg.SocketPath,
 		"--plugins-dir", pluginsDir,
-	}
+	)
+}
 
-	return exec.Command(denoPath, args...), nil
+// buildNetAllowList scopes Deno net access to the hosts of configured route
+// upstreams. An empty result means no outbound network access is granted.
+func buildNetAllowList(cfg *config.Config) string {
+	hosts := make([]string, 0, len(cfg.Routes))
+	for _, route := range cfg.Routes {
+		hosts = append(hosts, upstreamNetHost(route.Upstream))
+	}
+	return stringsJoinUnique(hosts...)
+}
+
+// upstreamNetHost extracts the host[:port] from an upstream URL, or "" if it
+// cannot be parsed into a network host.
+func upstreamNetHost(upstream string) string {
+	parsed, err := url.Parse(strings.TrimSpace(upstream))
+	if err != nil {
+		return ""
+	}
+	return parsed.Host
 }
 
 func waitForSocket(ctx context.Context, socketPath string, process *os.Process) error {

@@ -103,13 +103,13 @@ function createServices(): GatewayContext["services"] {
       },
     },
     cache: {
-      async get<T = unknown>(key: string): Promise<T | undefined> {
+       get<T = unknown>(key: string): T | undefined {
         return memoryCache.get(key) as T | undefined;
       },
-      async set(key: string, value: unknown): Promise<void> {
+       set(key: string, value: unknown): void {
         memoryCache.set(key, value);
       },
-      async delete(key: string): Promise<void> {
+      delete(key: string): void {
         memoryCache.delete(key);
       },
     },

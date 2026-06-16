@@ -15,9 +15,9 @@ export interface HttpClient {
 }
 
 export interface CacheClient {
-  get<T = unknown>(key: string): Promise<T | undefined>;
-  set(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
+  get<T = unknown>(key: string): T | undefined;
+  set(key: string, value: unknown): void;
+  delete(key: string): void;
 }
 
 export interface GatewayServices {
