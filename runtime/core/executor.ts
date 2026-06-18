@@ -1,8 +1,18 @@
 /**
- * Hook execution engine for loaded plugins.
+ * Hook execution engine for plugin runtime isolation.
  *
- * Builds hook context, dispatches plugin hook functions, maps runtime control
- * signals to HookOutput actions, and computes ctx patches for Go.
+ * This is the central dispatcher that:
+ * - Locates the target plugin + hook
+ * - Executes it inside an isolated GatewayContext
+ * - Captures control-flow signals (reject/forward)
+ * - Prevents plugin crashes from propagating to the host
+ * - Computes deterministic context patches for Go consumption
+ *
+ * Execution model guarantees:
+ * - A plugin hook can never crash the runtime (all throws are contained)
+ * - Side-effects are expressed only via GatewayContext mutations
+ * - Control-flow changes are expressed via thrown signals (RejectSignal / ForwardSignal)
+ * - Final output is always normalized into HookOutput
  */
 import type {
   ContextSnapshot,
@@ -23,16 +33,47 @@ import { computePatch, deepClone } from "../patch/patch.ts";
 
 const CONTINUE: HookOutput = { action: "continue", ctxPatch: {} };
 
+/**
+ * A plugin hook function signature.
+ *
+ * Hooks operate on a mutable GatewayContext. Any return value is ignored.
+ * Instead, hooks communicate intent by:
+ * - mutating ctx (data changes)
+ * - throwing RejectSignal (stop request)
+ * - throwing ForwardSignal (redirect request)
+ */
 type HookFn = (ctx: GatewayContext) => void | Promise<void>;
 
-/** Normalized outcome of an isolated plugin hook invocation. */
+type OnErrorFn = (ctx: GatewayContext, error: unknown) => void | Promise<void>
+
+/**
+ * Internal representation of a hook invocation result after isolation.
+ *
+ * This normalizes all possible plugin outcomes into a single discriminated union:
+ * - completed: hook ran successfully with no control-flow interruption
+ * - reject: plugin requested request termination
+ * - forward: plugin requested request forwarding
+ * - failed: unexpected runtime error occurred
+ */
 type HookExecution =
   | { readonly outcome: "completed" }
   | { readonly outcome: "reject"; readonly reject: RejectInfo }
   | { readonly outcome: "forward"; readonly forward: ForwardInfo }
   | { readonly outcome: "failed"; readonly error: unknown };
 
-/** Runs a single plugin hook against a cloned ctx and returns the wire result. */
+/**
+ * Executes a single plugin hook in a controlled runtime boundary.
+ *
+ * Flow:
+ * 1. Resolve plugin by ID
+ * 2. Clone input context to create an immutable baseline
+ * 3. Create a live GatewayContext for plugin mutation
+ * 4. Execute hook safely (no throw can escape)
+ * 5. Normalize result into HookOutput
+ * 6. Compute deterministic context diff (baseline → mutated ctx)
+ *
+ * If plugin is missing, the call is a no-op and returns `continue`.
+ */
 export async function executeHook(
   plugins: LoadedPlugin[],
   input: HookInput,
@@ -49,8 +90,13 @@ export async function executeHook(
 }
 
 /**
- * safeExecute isolates one plugin hook call: control-flow signals and unexpected
- * throws are captured so a single plugin can never crash the runtime isolate.
+ * Executes a plugin hook with full isolation guarantees.
+ *
+ * Responsibilities:
+ * - Resolves hook function dynamically
+ * - Executes hook in try/catch boundary
+ * - Converts thrown control-flow signals into structured outcomes
+ * - Ensures all errors are captured as HookExecution (never thrown upward)
  */
 async function safeExecute(
   plugin: LoadedPlugin,
@@ -69,6 +115,12 @@ async function safeExecute(
   }
 }
 
+/**
+ * Resolves a hook function from a loaded plugin module.
+ *
+ * Only valid function exports are accepted.
+ * Non-function exports are ignored safely.
+ */
 function resolveHookFn(
   plugin: LoadedPlugin,
   hook: HookInput["hook"],
@@ -77,6 +129,15 @@ function resolveHookFn(
   return typeof candidate === "function" ? (candidate as HookFn) : undefined;
 }
 
+/**
+ * Converts thrown values into structured HookExecution outcomes.
+ *
+ * Supported control-flow signals:
+ * - RejectSignal → request termination with status/message
+ * - ForwardSignal → request forwarding to target
+ *
+ * Any unknown throw is treated as an unhandled plugin failure.
+ */
 function classifyThrow(error: unknown): HookExecution {
   if (error instanceof RejectSignal) {
     return {
@@ -90,6 +151,16 @@ function classifyThrow(error: unknown): HookExecution {
   return { outcome: "failed", error };
 }
 
+/**
+ * Translates HookExecution into final HookOutput.
+ *
+ * Also computes context patch when applicable.
+ *
+ * Notes:
+ * - "completed" may still result in "modify" if ctx was mutated
+ * - reject/forward always override normal flow
+ * - failed execution delegates to onError handler (if present)
+ */
 function resolveExecution(
   plugin: LoadedPlugin,
   input: HookInput,
@@ -115,6 +186,16 @@ function resolveExecution(
   }
 }
 
+/**
+ * Handles unexpected hook failures.
+ *
+ * Behavior:
+ * - If plugin defines onError: execute recovery hook
+ * - Otherwise: log error and continue normal pipeline
+ *
+ * The onError hook runs in a fresh isolated GatewayContext.
+ * It can itself trigger reject/forward signals.
+ */
 async function handleHookError(
   plugin: LoadedPlugin,
   input: HookInput,
@@ -135,8 +216,13 @@ async function handleHookError(
   return onErrorExecutionToOutput(input, execution);
 }
 
-type OnErrorFn = (ctx: GatewayContext, error: unknown) => void | Promise<void>;
-
+/**
+ * Executes plugin onError handler safely.
+ *
+ * Ensures:
+ * - onError cannot crash runtime
+ * - onError control signals are normalized into HookExecution
+ */
 async function safeRunOnError(
   onErrorFn: OnErrorFn,
   ctx: GatewayContext,
@@ -150,6 +236,13 @@ async function safeRunOnError(
   }
 }
 
+/**
+ * Maps onError execution results into final HookOutput.
+ *
+ * Important:
+ * - reject/forward from onError override normal continuation
+ * - failed onError is swallowed after logging (fails closed)
+ */
 function onErrorExecutionToOutput(
   input: HookInput,
   execution: HookExecution,
@@ -171,10 +264,25 @@ function onErrorExecutionToOutput(
   }
 }
 
+/**
+ * Formats trace prefix for logging.
+ *
+ * Used to correlate plugin failures with request trace IDs.
+ */
 function formatTracePrefix(input: HookInput): string {
   return input.ctx.traceId ? `[trace:${input.ctx.traceId}]` : "[trace:unknown]";
 }
 
+/**
+ * Builds final HookOutput from execution result and context diff.
+ *
+ * Key behavior:
+ * - Computes ctxPatch as diff(baseline → mutated context)
+ * - If action is "continue" but ctx changed → upgrades to "modify"
+ * - Otherwise preserves original action
+ *
+ * This ensures mutation is always explicitly surfaced to the caller.
+ */
 function buildOutput(
   action: HookOutput["action"],
   baseline: ContextSnapshot,
