@@ -50,7 +50,11 @@ func NewSupervisor(cfg *config.Config, logger *slog.Logger) *Supervisor {
 	return &Supervisor{cfg: cfg, logger: logger}
 }
 
-// Run starts Deno, waits for readiness, and restarts it on crash with backoff.
+// Run starts the Deno runtime (unless an external runtime is enabled) and
+// launches a background goroutine that supervises the process.
+//
+// It returns once the runtime has been started and supervision has been
+// scheduled (it does not block on the runtime process itself).
 func (supervisor *Supervisor) Run(ctx context.Context) error {
 	if useExternalRuntime() {
 		supervisor.logger.Info("runtime supervisor disabled; using external runtime")
@@ -70,7 +74,8 @@ func (supervisor *Supervisor) Run(ctx context.Context) error {
 	return nil
 }
 
-// Start spawns Deno and blocks until the UDS is accepting connections.
+// Start spawns the Deno runtime process and blocks until the runtime socket
+// becomes ready to accept connections.
 func (supervisor *Supervisor) Start(ctx context.Context) error {
 	supervisor.mu.Lock()
 	defer supervisor.mu.Unlock()
@@ -226,6 +231,7 @@ func (supervisor *Supervisor) waitForProcessExit() error {
 	return err
 }
 
+// startLocked starts the runtime process. Caller must hold the mutex.
 func (supervisor *Supervisor) startLocked(ctx context.Context) error {
 	if err := removeStaleSocket(supervisor.cfg.SocketPath); err != nil {
 		return err
@@ -352,6 +358,7 @@ func upstreamNetHost(upstream string) string {
 	return parsed.Host
 }
 
+// waitForSocket blocks until the runtime socket becomes available or timeout/cancellation occurs.
 func waitForSocket(ctx context.Context, socketPath string, process *os.Process) error {
 	deadline := time.Now().Add(readinessTimeout)
 	ticker := time.NewTicker(readinessPollInterval)
@@ -437,6 +444,10 @@ func stringsJoinUnique(parts ...string) string {
 	return result
 }
 
+// minDuration returns the smaller of left and right.
+//
+// Used to cap exponential backoff in the crash-restart loop because
+// i dont wanna import math helpers for time.Duration.
 func minDuration(left, right time.Duration) time.Duration {
 	if left < right {
 		return left
@@ -485,6 +496,13 @@ func resolveDenoPath() (string, error) {
 	return "", errors.New("deno not found in PATH; install Deno to run the plugin runtime")
 }
 
+// useExternalRuntime reports whether the gateway should skip embedded Deno
+// supervision and rely on a separately started runtime (e.g. Docker sidecar).
+//
+// Reads CONDUIT_EXTERNAL_RUNTIME. Empty or unset is false. Truthy values
+// (case-insensitive): "1", "true", "yes". When true, Supervisor.Run and
+// Supervisor.Stop become no-ops; the gateway still connects to cfg.SocketPath
+// but does not spawn, restart, or terminate the Deno process.
 func useExternalRuntime() bool {
 	rawValue := strings.TrimSpace(os.Getenv(externalRuntimeEnvName))
 	if rawValue == "" {
