@@ -157,6 +157,7 @@ func (pipeline *Pipeline) proxyUpstream(
 		return nil, false
 	}
 
+	// this one captures response from upstream
 	captured, err := pipeline.captureUpstream(request, proxyMatch)
 	if err != nil {
 		http.Error(writer, "bad gateway", http.StatusBadGateway)

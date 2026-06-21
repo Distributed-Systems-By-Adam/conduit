@@ -455,6 +455,7 @@ func minDuration(left, right time.Duration) time.Duration {
 	return right
 }
 
+// finds main.ts
 func resolveRuntimeEntrypoint() (string, error) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -464,12 +465,10 @@ func resolveRuntimeEntrypoint() (string, error) {
 	dir := wd
 	for {
 		candidate := filepath.Join(dir, runtimeEntrypoint)
-		if _, statErr := os.Stat(candidate); statErr == nil {
+		if _, err := os.Stat(candidate); err == nil {
 			return candidate, nil
 		}
-		if _, modErr := os.Stat(filepath.Join(dir, "go.mod")); modErr == nil {
-			return filepath.Join(dir, runtimeEntrypoint), nil
-		}
+
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
