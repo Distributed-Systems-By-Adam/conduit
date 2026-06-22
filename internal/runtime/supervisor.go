@@ -316,9 +316,11 @@ func buildDenoCommand(cfg *config.Config) (*exec.Cmd, error) {
 }
 
 func buildDenoArgs(cfg *config.Config, entrypoint, pluginsDir string) []string {
-	runtimeDir := filepath.Dir(entrypoint)
+	// Grant read for the full runtime tree (context/, plugins/, etc.), not only
+	// runtime/core where main.ts lives. Worker isolates import sibling dirs.
+	runtimeRoot := filepath.Dir(filepath.Dir(entrypoint))
 	socketDir := filepath.Dir(cfg.SocketPath)
-	allowRead := stringsJoinUnique(runtimeDir, pluginsDir, socketDir)
+	allowRead := stringsJoinUnique(runtimeRoot, pluginsDir, socketDir)
 
 	args := []string{
 		"run",

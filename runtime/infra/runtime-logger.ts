@@ -2,18 +2,16 @@
  * Runtime process logging helpers.
  *
  * Centralizes tagged process-level logs for startup, reload lifecycle events,
- * and runtime error reporting.
+ * and runtime error reporting using the shared NestJS-style formatter.
  */
-const RUNTIME_PREFIX = "[runtime]";
+import { formatLogLine } from "./log-format.ts";
+
+const RUNTIME_CONTEXT = "Runtime";
 
 export function logRuntime(message: string, meta?: unknown): void {
-  if (meta === undefined) {
-    console.log(`${RUNTIME_PREFIX} ${message}`);
-    return;
-  }
-  console.log(`${RUNTIME_PREFIX} ${message}`, meta);
+  console.log(formatLogLine("log", RUNTIME_CONTEXT, message, meta));
 }
 
 export function logRuntimeError(message: string, error: unknown): void {
-  console.error(`${RUNTIME_PREFIX} ${message}`, error);
+  console.error(formatLogLine("error", RUNTIME_CONTEXT, message, error));
 }

@@ -38,6 +38,7 @@ import (
 
 	"conduit/internal/config"
 	"conduit/internal/gateway"
+	"conduit/internal/logging"
 	runtimesupervisor "conduit/internal/runtime"
 )
 
@@ -48,7 +49,8 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath, "path to conduit.config.json")
 	flag.Parse()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	baseLogger := slog.New(logging.NewNestHandler(os.Stdout, slog.LevelInfo))
+	logger := baseLogger.With(slog.String(logging.ContextKey, "Conduit"))
 
 	// Load and validate application configuration before any runtime
 	// components are initialized.
@@ -60,7 +62,7 @@ func main() {
 
 	// The runtime supervisor manages plugin execution infrastructure
 	// (worker pools, isolates, IPC channels, and related resources).
-	supervisor := runtimesupervisor.NewSupervisor(cfg, logger)
+	supervisor := runtimesupervisor.NewSupervisor(cfg, baseLogger.With(slog.String(logging.ContextKey, "Runtime")))
 
 	// Start runtime infrastructure before accepting traffic.
 	// Requests must never reach the gateway before the runtime is ready.
@@ -82,7 +84,7 @@ func main() {
 	}()
 
 	// Create the HTTP gateway after runtime initialization succeeds.
-	server, err := gateway.NewServer(cfg, logger)
+	server, err := gateway.NewServer(cfg, baseLogger.With(slog.String(logging.ContextKey, "Gateway")))
 	if err != nil {
 		logger.Error("create server", "error", err)
 		os.Exit(1)

@@ -33,7 +33,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 
-	pipeline, err := NewPipeline(cfg, logger)
+	pipeline, err := NewPipeline(cfg, logger.With(slog.String("context", "Request")))
 	if err != nil {
 		return nil, err
 	}
