@@ -1,8 +1,19 @@
 /**
- * Go-runtime IPC framing server.
+ * IPC Framing Server (Go-runtime compatible)
  *
- * Reads length-prefixed HookInput frames from a Unix socket connection,
- * executes through the worker pool, and writes HookOutput frames back.
+ * Bridges an IPC transport to a worker pool: decodes length-prefixed
+ * JSON frames into HookInput, executes via WorkerPool, encodes the
+ * HookOutput response, and writes it back framed.
+ *
+ * Frame format: [4-byte big-endian Uint32 length][UTF-8 JSON payload]
+ *
+ * Per connection, frames are read/executed/written sequentially in a
+ * loop until the peer closes the connection or a fatal I/O/parse error
+ * occurs (connection is always closed in `finally`). This is strict
+ * request-response — no streaming, no pipelining.
+ *
+ * Constraints: empty frames are rejected; payloads over
+ * MAX_MESSAGE_BYTES (16 MiB) are rejected on both read and write.
  */
 import type { HookInput, HookOutput } from "../shared/types.ts";
 import { WorkerPool } from "../core/pool.ts";
@@ -37,6 +48,17 @@ function isConnectionClosedError(error: unknown): boolean {
     error.message.includes(CONNECTION_CLOSED_MESSAGE);
 }
 
+/**
+ * Reads a single length-prefixed frame from the connection.
+ *
+ * Frame format:
+ *   [4-byte length][payload bytes]
+ *
+ * Enforces:
+ * - Non-zero payload
+ * - Max size limit (MAX_MESSAGE_BYTES)
+ * - Exact read semantics (no partial frame return)
+ */
 async function readFrame(conn: Deno.Conn): Promise<Uint8Array> {
   const headerBuffer = new Uint8Array(FRAME_HEADER_SIZE);
   await readExact(conn, headerBuffer);
