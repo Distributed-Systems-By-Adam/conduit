@@ -35,17 +35,27 @@ type Route struct {
 	FailPolicy FailPolicy `json:"failPolicy,omitempty"`
 }
 
+// CORSConfig controls gateway-level cross-origin browser access.
+type CORSConfig struct {
+	AllowedOrigins   []string `json:"allowedOrigins"`
+	AllowedMethods   []string `json:"allowedMethods,omitempty"`
+	AllowedHeaders   []string `json:"allowedHeaders,omitempty"`
+	AllowCredentials *bool    `json:"allowCredentials,omitempty"`
+	MaxAgeSeconds    int      `json:"maxAgeSeconds,omitempty"`
+}
+
 // Config is the top-level Conduit gateway configuration.
 type Config struct {
-	Listen             string     `json:"listen"`
-	SocketPath         string     `json:"socketPath"`
-	PluginsDir         string     `json:"pluginsDir"`
-	HookTimeoutMs      int        `json:"hookTimeoutMs"`
-	HardCeilingMs      int        `json:"hardCeilingMs"`
-	BodyThresholdBytes int        `json:"bodyThresholdBytes"`
-	PluginPoolSize     int        `json:"pluginPoolSize"`
-	FailPolicy         FailPolicy `json:"failPolicy"`
-	Routes             []Route    `json:"routes"`
+	Listen             string      `json:"listen"`
+	SocketPath         string      `json:"socketPath"`
+	PluginsDir         string      `json:"pluginsDir"`
+	HookTimeoutMs      int         `json:"hookTimeoutMs"`
+	HardCeilingMs      int         `json:"hardCeilingMs"`
+	BodyThresholdBytes int         `json:"bodyThresholdBytes"`
+	PluginPoolSize     int         `json:"pluginPoolSize"`
+	FailPolicy         FailPolicy  `json:"failPolicy"`
+	CORS               *CORSConfig `json:"cors,omitempty"`
+	Routes             []Route     `json:"routes"`
 }
 
 // pluginConfigView is the subset of gateway configuration exposed to plugins
@@ -157,8 +167,44 @@ func validate(cfg *Config) error {
 	}
 
 	errs = append(errs, validateRoutes(cfg.Routes)...)
+	errs = append(errs, validateCORS(cfg.CORS)...)
 
 	return joinErrors(errs)
+}
+
+func validateCORS(cors *CORSConfig) []error {
+	if cors == nil || len(cors.AllowedOrigins) == 0 {
+		return nil
+	}
+
+	var errs []error
+	for index, origin := range cors.AllowedOrigins {
+		if strings.TrimSpace(origin) == "" {
+			errs = append(errs, fmt.Errorf("cors.allowedOrigins[%d] must not be empty", index))
+		}
+	}
+
+	if corsAllowsWildcard(cors.AllowedOrigins) && corsAllowCredentials(cors) {
+		errs = append(errs, errors.New(`cors.allowCredentials cannot be true when allowedOrigins includes "*"`))
+	}
+
+	return errs
+}
+
+func corsAllowsWildcard(origins []string) bool {
+	for _, origin := range origins {
+		if origin == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func corsAllowCredentials(cors *CORSConfig) bool {
+	if cors.AllowCredentials == nil {
+		return true
+	}
+	return *cors.AllowCredentials
 }
 
 func validateTimeouts(hookTimeoutMs, hardCeilingMs int) []error {

@@ -18,6 +18,7 @@ type Server struct {
 	cfg      *config.Config
 	router   *Router
 	pipeline *Pipeline
+	cors     *CORS
 	http     *http.Server
 	logger   *slog.Logger
 }
@@ -42,6 +43,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 		cfg:      cfg,
 		router:   router,
 		pipeline: pipeline,
+		cors:     NewCORS(cfg.CORS),
 		logger:   logger,
 	}
 	server.http = &http.Server{
@@ -72,6 +74,12 @@ func (server *Server) Shutdown(ctx context.Context) error {
 
 // ServeHTTP implements http.Handler.
 func (server *Server) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	if server.cors != nil && server.cors.HandlePreflight(response, request) {
+		return
+	}
+
+	response = server.cors.Wrap(response, request)
+
 	matched, ok := server.router.Match(request.URL.Path)
 	if !ok {
 		http.NotFound(response, request)
