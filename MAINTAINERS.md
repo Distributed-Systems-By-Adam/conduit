@@ -8,6 +8,7 @@
 
 ## Contents
 
+0. [Your first hour](#0-your-first-hour)
 1. [System architecture](#1-system-architecture)
 2. [Repository map](#2-repository-map)
 3. [Local development and debugging](#3-local-development-and-debugging)
@@ -15,6 +16,28 @@
 5. [Change playbooks](#5-change-playbooks)
 6. [Quality gates and definition of done](#6-quality-gates-and-definition-of-done)
 7. [Incident response](#7-incident-response)
+8. [Glossary](#8-glossary)
+
+---
+
+## 0. Your first hour
+
+The fastest way to understand Conduit is to watch a request go through it.
+
+1. **Run the gateway with the embedded runtime** (no Docker needed):
+   ```bash
+   go run ./cmd/conduit -config conduit.local.config.json
+   ```
+2. **Send a request** to a route that hits a sample plugin (check `conduit.local.config.json` for the route list, or just `curl localhost:<port>/`).
+3. **Watch the path it takes:** Go gateway → Unix socket → Deno worker pool → plugin hook → upstream (or back). The [architecture diagram](#1-system-architecture) below maps directly onto what you just saw.
+4. **Make a one-line edit** to a plugin in `plugins/` and re-run the request — it should pick up the change without a restart (see [hot reload caveats](#hot-reload-caveats)). This is the fastest way to confirm your local setup actually works end-to-end.
+5. **Pick a starting point** based on what you're touching:
+   - Fixing a bug in routing, CORS, or config → start in [§4 Configuration and environment](#4-configuration-and-environment)
+   - Working on plugin loading or the `ctx` API → start in [§5A](#a-add-or-change-plugin-context-apis) or [§5D](#d-edit-plugin-loader-or-hot-reload-behavior)
+   - Touching the Go↔Deno wire protocol → read [§5C](#c-update-transport-protocol-or-ipc-contracts) carefully before writing code; this is the riskiest area in the repo
+6. **Unfamiliar terms?** See the [glossary](#8-glossary) — "ABI," "isolate," and "worker pool" all show up early and aren't explained until later.
+
+If you get stuck or something here is wrong, that's useful signal for this doc — flag it in your PR rather than working around it silently.
 
 ---
 
@@ -45,11 +68,11 @@ flowchart LR
 
 These are the invariants that keep Go, Deno, and plugin code independently evolvable. Violating them tends to cause subtle, hard-to-reproduce failures:
 
-- **Go core stays plugin-agnostic.** Go code must not rely on plugin implementation details.
-- **Transport contracts are backward-compatible.** `runtime/transport/worker_protocol.ts` is an internal ABI — change it only in lockstep with worker/pool code.
-- **Plugin context API is stable.** Existing plugin files in `plugins/` must continue to work across runtime changes.
-- **Hot reload must not break active requests.** Normal plugin edit cycles should be transparent to in-flight requests.
-- **Gateway owns routing; runtime owns execution.** Gateway selects the upstream; runtime executes hooks only.
+- **Go core stays plugin-agnostic.** Go code must not rely on plugin implementation details. *Why it matters:* if gateway logic starts assuming things about specific plugins, every future plugin change risks breaking the gateway in ways tests won't catch.
+- **Transport contracts are backward-compatible.** `runtime/transport/worker_protocol.ts` is an internal ABI — change it only in lockstep with worker/pool code. *Why it matters:* Go and Deno are deployed and versioned separately; an uncoordinated schema change can make a gateway silently mis-parse runtime messages instead of failing loudly.
+- **Plugin context API is stable.** Existing plugin files in `plugins/` must continue to work across runtime changes. *Why it matters:* plugin authors don't redeploy in lockstep with runtime releases — breaking the `ctx` surface breaks every plugin in production until they catch up.
+- **Hot reload must not break active requests.** Normal plugin edit cycles should be transparent to in-flight requests. *Why it matters:* if reload can drop or corrupt an in-flight request, every routine plugin edit becomes a production risk.
+- **Gateway owns routing; runtime owns execution.** Gateway selects the upstream; runtime executes hooks only. *Why it matters:* blurring this line tends to duplicate routing logic in two languages, which then drift out of sync.
 
 ---
 
@@ -124,6 +147,8 @@ Start here when something breaks — each file owns a specific layer:
 ---
 
 ## 4. Configuration and environment
+
+Most contributors only ever need `cors`, `failPolicy`, and the body/timeout settings — the rest exist for sidecar deployments, SSRF hardening, and socket ownership edge cases. Skim the table below for orientation, then jump to the relevant subsection.
 
 | Setting | Where it applies | Notes |
 |---|---|---|
@@ -244,6 +269,8 @@ Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forw
 
 ### A) Add or change plugin context APIs
 
+**You're here if:** you're adding (or changing) something plugins can read or call from `ctx`, e.g. a new helper, service, or field.
+
 **Files:** `runtime/context/`, `runtime/shared/types.ts`, `README.md`
 
 1. Update the runtime context builder and shared types together.
@@ -255,6 +282,8 @@ Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forw
 ---
 
 ### B) Adjust runtime pool or worker behavior
+
+**You're here if:** you're changing how isolates are acquired, queued, recycled, or replaced after a crash.
 
 **Files:** `runtime/core/pool.ts`, `runtime/core/worker.ts`, `runtime/core/main.ts`, `runtime/core/pool_test.ts`
 
@@ -268,6 +297,8 @@ Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forw
 
 ### C) Update transport protocol or IPC contracts
 
+**You're here if:** you're changing the wire format or message contract that Go and Deno use to talk over the Unix socket. This is the highest-risk playbook in this doc — read it fully before writing code.
+
 **Files:** `runtime/transport/ipc.ts`, `runtime/transport/worker_protocol.ts`, `internal/runtime/` (Go client side)
 
 1. Keep message framing and size limits consistent across Go and Deno.
@@ -279,6 +310,8 @@ Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forw
 ---
 
 ### D) Edit plugin loader or hot-reload behavior
+
+**You're here if:** you're changing how plugins are discovered, ordered, validated, or rehydrated when files change on disk.
 
 **Files:** `runtime/plugins/loader.ts`, `runtime/plugins/plugin-watcher.ts`, `plugins/`
 
@@ -338,3 +371,19 @@ Before escalating, gather:
 1. Reproduce with a **minimal plugin set** to isolate the layer.
 2. Capture the failing request + relevant config/env snapshot.
 3. Identify which layer is at fault: protocol, pool lifecycle, loader/hot reload, or plugin contract.
+
+**Who to ask:** if you're stuck after the above, post in the maintainers channel with your repro, config snapshot, and which layer you suspect — don't sit on a half-isolated bug. *(Fill in your team's actual channel/contact here.)*
+
+---
+
+## 8. Glossary
+
+| Term | Meaning |
+|---|---|
+| **ABI** | Application Binary Interface — here, the shape/contract a plugin file must conform to for the loader to accept it |
+| **Isolate** | A single Deno V8 isolate — an independent JS execution context used to run one worker in the pool |
+| **Worker pool** | The set of isolates the Deno runtime keeps warm to execute plugin hooks concurrently |
+| **Hook** | A named plugin function (`onLoad`, `beforeRequest`, `afterResponse`, `onError`) the runtime calls at a specific point in the request lifecycle |
+| **Transport / IPC** | The framing and message contract Go and Deno use to talk over the Unix socket |
+| **Fail policy** | The gateway's behavior (`closed` or `open`) when the Deno runtime can't be reached |
+| **Sidecar mode** | Running the Deno runtime as a separate container/process instead of embedding it in the gateway process |
