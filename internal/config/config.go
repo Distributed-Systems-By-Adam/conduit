@@ -50,6 +50,18 @@ type HTTPServerConfig struct {
 	IdleTimeoutMs       int `json:"idleTimeoutMs,omitempty"`
 }
 
+// ForwardConfig controls plugin ctx.forward() target validation.
+type ForwardConfig struct {
+	AllowedHosts         []string `json:"allowedHosts,omitempty"`
+	AllowedSchemes       []string `json:"allowedSchemes,omitempty"`
+	BlockPrivateNetworks *bool    `json:"blockPrivateNetworks,omitempty"`
+}
+
+// ProxyConfig controls reverse-proxy header handling to upstream services.
+type ProxyConfig struct {
+	StripAuthorization bool `json:"stripAuthorization,omitempty"`
+}
+
 // CORSConfig controls gateway-level cross-origin browser access.
 type CORSConfig struct {
 	AllowedOrigins   []string `json:"allowedOrigins"`
@@ -73,6 +85,8 @@ type Config struct {
 	PluginPoolSize      int               `json:"pluginPoolSize"`
 	FailPolicy          FailPolicy        `json:"failPolicy"`
 	CORS                *CORSConfig       `json:"cors,omitempty"`
+	Forward             *ForwardConfig    `json:"forward,omitempty"`
+	Proxy               *ProxyConfig      `json:"proxy,omitempty"`
 	Routes              []Route           `json:"routes"`
 }
 
@@ -171,11 +185,28 @@ func ApplyDefaults(cfg *Config) {
 	if cfg.Routes == nil {
 		cfg.Routes = []Route{}
 	}
+	applyForwardDefaults(cfg)
+	if cfg.Proxy == nil {
+		cfg.Proxy = &ProxyConfig{}
+	}
 
 	for i := range cfg.Routes {
 		if cfg.Routes[i].FailPolicy == "" {
 			cfg.Routes[i].FailPolicy = cfg.FailPolicy
 		}
+	}
+}
+
+func applyForwardDefaults(cfg *Config) {
+	if cfg.Forward == nil {
+		cfg.Forward = &ForwardConfig{}
+	}
+	if cfg.Forward.BlockPrivateNetworks == nil {
+		blockPrivate := true
+		cfg.Forward.BlockPrivateNetworks = &blockPrivate
+	}
+	if len(cfg.Forward.AllowedSchemes) == 0 {
+		cfg.Forward.AllowedSchemes = []string{"http", "https"}
 	}
 }
 
@@ -214,6 +245,7 @@ func validate(cfg *Config) error {
 	}
 
 	errs = append(errs, validateRoutes(cfg.Routes)...)
+	errs = append(errs, validateForward(cfg.Forward)...)
 	errs = append(errs, validateCORS(cfg.CORS)...)
 	errs = append(errs, validateHTTPServer(cfg.HTTPServer)...)
 	errs = append(errs, validateSocketMode(cfg.SocketMode)...)
@@ -262,6 +294,26 @@ func ParseSocketFileMode(rawMode string) (os.FileMode, error) {
 		return 0, errors.New("must not grant access to others (world bits must be 0)")
 	}
 	return mode, nil
+}
+
+func validateForward(forward *ForwardConfig) []error {
+	if forward == nil {
+		return nil
+	}
+
+	var errs []error
+	for index, host := range forward.AllowedHosts {
+		if strings.TrimSpace(host) == "" {
+			errs = append(errs, fmt.Errorf("forward.allowedHosts[%d] must not be empty", index))
+		}
+	}
+	for index, scheme := range forward.AllowedSchemes {
+		normalized := strings.ToLower(strings.TrimSpace(scheme))
+		if normalized != "http" && normalized != "https" {
+			errs = append(errs, fmt.Errorf("forward.allowedSchemes[%d] must be http or https", index))
+		}
+	}
+	return errs
 }
 
 func validateCORS(cors *CORSConfig) []error {

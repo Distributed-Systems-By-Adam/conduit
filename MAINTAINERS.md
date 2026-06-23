@@ -132,9 +132,12 @@ Start here when something breaks — each file owns a specific layer:
 | `CONDUIT_EXTERNAL_RUNTIME=true` (env) | Gateway | Disables embedded supervisor; expects external socket provider |
 | `CONDUIT_REDIS_URL` (env) | Runtime | Enables cache client wiring for plugin services |
 | `routes[].upstream` (gateway config) | Gateway | Drives `--allow-net` host allowlist generation in embedded mode |
+| `maxRequestBodyBytes` (gateway config) | Gateway | Hard cap on inbound request body size; returns `413` before plugins run (default 16 MiB) |
 | `httpServer` (gateway config) | Gateway | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout` for the HTTP listener (milliseconds; defaults: 10s / 60s / 60s / 120s) |
 | `socketPath` / `socketMode` (gateway config) | Gateway + runtime | IPC Unix socket path and permission bits (octal, default `0600`); see [Unix socket ownership](#unix-socket-ownership) |
 | `cors` (gateway config) | Gateway | Browser CORS headers and `OPTIONS` preflight handling before plugins |
+| `forward` (gateway config) | Gateway | Validates plugin `ctx.forward()` targets; see [Forward target validation](#forward-target-validation) |
+| `proxy` (gateway config) | Gateway | Upstream reverse-proxy header policy; see [Upstream proxy headers](#upstream-proxy-headers) |
 
 ### CORS (`cors` block)
 
@@ -166,6 +169,34 @@ The gateway and Deno runtime communicate over a Unix domain socket at `socketPat
 - **Sidecar mode (`CONDUIT_EXTERNAL_RUNTIME=true`):** The external runtime must create the socket with matching `socketMode` (or equivalent `chmod` after bind). Mount a shared volume only between gateway and runtime containers; do not expose the socket path to unrelated workloads.
 
 The runtime applies `chmod` immediately after `Deno.listen`. The supervisor verifies the resulting mode after readiness (it does not re-`chmod` an active listener).
+
+### Forward target validation (`forward` block)
+
+Implemented in `internal/gateway/forward_validate.go` and applied when a plugin returns a `forward` action from `beforeRequest`.
+
+| Behavior | Detail |
+|---|---|
+| Scheme allowlist | Defaults to `http` and `https`; rejects other schemes |
+| Host allowlist | Optional `allowedHosts` (exact, `*`, or suffix like `.example.com`) |
+| Private networks | `blockPrivateNetworks` defaults to `true`; blocks loopback, RFC1918, link-local, and `localhost` hostnames |
+| Userinfo | URLs with embedded credentials (`http://user@host`) are rejected |
+| On failure | Invalid targets are logged; the pipeline treats the forward as a no-op and continues on the matched route |
+
+**Local dev:** `conduit.local.config.json` sets `blockPrivateNetworks: false` so example plugins can forward to `localhost` backends. Production configs should keep private-network blocking enabled and use an explicit `allowedHosts` list.
+
+### Upstream proxy headers (`proxy` block)
+
+Implemented in `internal/gateway/proxy_headers.go` and applied in `internal/gateway/proxy.go` for all upstream proxying (including plugin `ctx.forward`).
+
+| Behavior | Detail |
+|---|---|
+| Hop-by-hop | Strips `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, and headers listed in `Connection` |
+| Forwarded headers | Overwrites `X-Forwarded-For` and `X-Forwarded-Proto` from the gateway connection (client-supplied values are not trusted) |
+| Authorization | Optional `stripAuthorization: true` removes inbound bearer/basic credentials before upstream |
+
+Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forwarding headers before the gateway sets trusted values.
+
+> **TLS:** The gateway listener is plain HTTP. Production deployments should terminate TLS at an edge proxy or load balancer in front of Conduit.
 
 ---
 
@@ -251,6 +282,8 @@ The runtime applies `chmod` immediately after `Deno.listen`. The supervisor veri
 | Plugin crashes or hook failures | Runtime logs; identify offending plugin/hook; verify loader and worker replacement |
 | Startup / config mismatch | Compare gateway config (`pluginPoolSize`, routes, `cors`) vs runtime args/env (`--pool-size`, net allowlist) |
 | Browser CORS errors | Verify `cors.allowedOrigins` includes frontend origin; confirm `OPTIONS` is not reaching plugins (gateway log should not show plugin timing for preflight) |
+| Plugin forward ignored / SSRF blocks | Check gateway logs for `invalid forward target`; verify `forward.allowedHosts` and `blockPrivateNetworks` match intended backends |
+| Upstream receives client `Authorization` | Set `proxy.stripAuthorization: true` when upstream should not see client credentials |
 | Sidecar connectivity issues | Verify `CONDUIT_EXTERNAL_RUNTIME`, shared socket mount, and runtime listener path match |
 
 ### Log locations

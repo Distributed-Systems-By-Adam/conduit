@@ -47,7 +47,7 @@ func NewPipeline(cfg *config.Config, logger *slog.Logger) (*Pipeline, error) {
 		cfg:         cfg,
 		cfgView:     cfg.PluginView(),
 		pool:        pool,
-		proxy:       NewProxy(),
+		proxy:       NewProxy(cfg.Proxy),
 		pluginIDs:   pluginIDs,
 		hookTimeout: time.Duration(cfg.HookTimeoutMs) * time.Millisecond,
 		hardCeiling: time.Duration(cfg.HardCeilingMs) * time.Millisecond,
@@ -332,7 +332,7 @@ func (pipeline *Pipeline) applyForwardAction(
 	if route != nil {
 		routeConfig = *route
 	}
-	forwardMatch, err := matchedRouteFromForward(output.Forward.Target, routeConfig)
+	forwardMatch, err := matchedRouteFromForward(output.Forward.Target, routeConfig, pipeline.cfg.Forward)
 	if err != nil {
 		pipeline.logger.Warn("invalid forward target", "target", output.Forward.Target, "error", err)
 		return hookDecision{}, true

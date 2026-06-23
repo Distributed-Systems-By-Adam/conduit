@@ -120,6 +120,15 @@ func TestLoadValidatesSocketMode(t *testing.T) {
 	}
 }
 
+func TestLoadValidatesForwardSchemes(t *testing.T) {
+	path := writeTempConfig(t, `{"forward": {"allowedSchemes": ["ftp"]}}`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() expected validation error for forward.allowedSchemes")
+	}
+}
+
 func writeTempConfig(t *testing.T, contents string) string {
 	t.Helper()
 

@@ -1,6 +1,13 @@
 {
   "listen": ":8080",
   "socketPath": "/tmp/conduit.sock",
+  "socketMode": "0600",
+  "httpServer": {
+    "readHeaderTimeoutMs": 10000,
+    "readTimeoutMs": 60000,
+    "writeTimeoutMs": 60000,
+    "idleTimeoutMs": 120000
+  },
   "pluginsDir": "./plugins",
   "hookTimeoutMs": 100,
   "hardCeilingMs": 200,
@@ -8,6 +15,14 @@
   "maxRequestBodyBytes": 16777216,
   "pluginPoolSize": 4,
   "failPolicy": "closed",
+  "forward": {
+    "allowedHosts": ["upstream"],
+    "allowedSchemes": ["http", "https"],
+    "blockPrivateNetworks": true
+  },
+  "proxy": {
+    "stripAuthorization": true
+  },
   "routes": [
     {
       "path": "/api/*",

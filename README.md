@@ -85,7 +85,7 @@ Prefix filenames with numbers when order matters — `001-auth.ts` always runs b
 | `ctx.state` | Per-request store shared across hooks: `get(key)`, `set(key, value)`, `has(key)` |
 | `ctx.log` | Structured logging: `info`, `warn`, `error` |
 | `ctx.reject(status, message)` | Stop the pipeline and return an HTTP error |
-| `ctx.forward(target)` | Proxy to a different upstream URL instead |
+| `ctx.forward(target)` | Proxy to a different upstream URL instead (validated against gateway `forward` config) |
 | `ctx.services` | `http` and `cache` helpers for side effects inside hooks |
 
 > **Note:** `ctx.reject()` is intentional control flow, not an error. `onError` is for unexpected throws.
@@ -169,6 +169,70 @@ If your frontend runs on a different origin than Conduit (e.g. `localhost:3000` 
 | Bearer token only (no cookies) | either works; explicit origins recommended |
 
 CORS is a **gateway concern**, not a plugin concern. Your upstream app's own CORS settings only matter for direct calls to the backend — traffic through Conduit uses the gateway `cors` block.
+
+### Request limits and HTTP timeouts
+
+The gateway enforces a maximum inbound body size and HTTP listener timeouts before traffic reaches plugins or upstream services.
+
+```json
+{
+  "maxRequestBodyBytes": 16777216,
+  "httpServer": {
+    "readHeaderTimeoutMs": 10000,
+    "readTimeoutMs": 60000,
+    "writeTimeoutMs": 60000,
+    "idleTimeoutMs": 120000
+  }
+}
+```
+
+| Field | Purpose |
+|---|---|
+| `maxRequestBodyBytes` | Rejects requests larger than this limit with `413` before plugin hooks run. Default `16777216` (16 MiB). |
+| `httpServer.readHeaderTimeoutMs` | Max time to read request headers. Default `10000`. |
+| `httpServer.readTimeoutMs` | Max time to read the full request body. Default `60000`. |
+| `httpServer.writeTimeoutMs` | Max time to write the response. Default `60000`. |
+| `httpServer.idleTimeoutMs` | Max idle time on keep-alive connections. Default `120000`. |
+
+### Plugin forward targets (`ctx.forward`)
+
+When a plugin calls `ctx.forward(url)`, the gateway validates the target before proxying. This blocks SSRF to private networks and restricts which hosts/schemes plugins may reach.
+
+```json
+{
+  "forward": {
+    "allowedHosts": ["api.example.com", ".trusted.example"],
+    "allowedSchemes": ["https"],
+    "blockPrivateNetworks": true
+  }
+}
+```
+
+| Field | Purpose |
+|---|---|
+| `allowedHosts` | Optional allowlist. Exact hostnames, `*` (any host), or suffix patterns like `.trusted.example`. When omitted, only scheme and private-network rules apply. |
+| `allowedSchemes` | Permitted URL schemes. Default `["http", "https"]`. |
+| `blockPrivateNetworks` | Reject loopback, RFC1918, link-local, and `localhost` targets. Default `true`. Set `false` in local dev if plugins forward to `localhost`. |
+
+Invalid forward targets are logged and the request continues on the matched route instead of proxying to the rejected URL.
+
+### Upstream proxy headers
+
+The gateway strips hop-by-hop headers and overwrites `X-Forwarded-For` / `X-Forwarded-Proto` from the actual client connection (client-supplied forwarding headers are not trusted).
+
+```json
+{
+  "proxy": {
+    "stripAuthorization": true
+  }
+}
+```
+
+| Field | Purpose |
+|---|---|
+| `stripAuthorization` | When `true`, removes the inbound `Authorization` header before sending the request upstream. Default `false`. Enable when upstream services should not receive client credentials. |
+
+> **Production note:** Conduit serves plain HTTP by default. Terminate TLS at a load balancer or reverse proxy in front of the gateway, or place Conduit on a trusted internal network.
 
 ---
 

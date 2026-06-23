@@ -216,13 +216,20 @@ func resolveResponseBodyRef(response map[string]any, store *gctx.BodyStore) ([]b
 	return store.Resolve(ref)
 }
 
-func matchedRouteFromForward(target string, route config.Route) (*MatchedRoute, error) {
+func matchedRouteFromForward(
+	target string,
+	route config.Route,
+	forwardCfg *config.ForwardConfig,
+) (*MatchedRoute, error) {
 	parsed, err := url.Parse(strings.TrimSpace(target))
 	if err != nil {
 		return nil, err
 	}
 	if parsed.Scheme == "" || parsed.Host == "" {
 		return nil, errInvalidForwardTarget
+	}
+	if err := validateForwardTarget(parsed, forwardConfigOrDefault(forwardCfg)); err != nil {
+		return nil, err
 	}
 	return &MatchedRoute{
 		Route:    route,

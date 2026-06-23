@@ -5,42 +5,60 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+
+	"conduit/internal/config"
 )
 
 // Proxy forwards requests to upstream services.
-type Proxy struct{}
+type Proxy struct {
+	stripAuthorization bool
+}
 
 // NewProxy creates a reverse-proxy helper.
-func NewProxy() *Proxy {
-	return &Proxy{}
+func NewProxy(proxyCfg *config.ProxyConfig) *Proxy {
+	stripAuthorization := false
+	if proxyCfg != nil {
+		stripAuthorization = proxyCfg.StripAuthorization
+	}
+	return &Proxy{stripAuthorization: stripAuthorization}
 }
 
 // ServeHTTP proxies the request to matched.Upstream, stripping StripPrefix when set.
 func (proxy *Proxy) ServeHTTP(response http.ResponseWriter, request *http.Request, matched *MatchedRoute) {
-	reverseProxy := httputil.NewSingleHostReverseProxy(matched.Upstream)
-	reverseProxy.Director = proxyDirector(matched.Upstream, matched.StripPrefix)
-	reverseProxy.ErrorHandler = proxyErrorHandler
+	reverseProxy := &httputil.ReverseProxy{
+		Rewrite:      proxyRewrite(matched.Upstream, matched.StripPrefix, proxy.stripAuthorization),
+		ErrorHandler: proxyErrorHandler,
+	}
 	reverseProxy.ServeHTTP(response, request)
 }
 
-func proxyDirector(upstream *url.URL, stripPrefix string) func(*http.Request) {
-	return func(request *http.Request) {
-		request.URL.Scheme = upstream.Scheme
-		request.URL.Host = upstream.Host
-		request.Host = upstream.Host
-
-		if stripPrefix == "" {
-			return
-		}
-
-		trimmed := strings.TrimPrefix(request.URL.Path, stripPrefix)
-		if trimmed == "" {
-			trimmed = "/"
-		} else if !strings.HasPrefix(trimmed, "/") {
-			trimmed = "/" + trimmed
-		}
-		request.URL.Path = trimmed
+func proxyRewrite(
+	upstream *url.URL,
+	stripPrefix string,
+	stripAuthorization bool,
+) func(*httputil.ProxyRequest) {
+	return func(proxyRequest *httputil.ProxyRequest) {
+		outbound := proxyRequest.Out
+		outbound.URL.Scheme = upstream.Scheme
+		outbound.URL.Host = upstream.Host
+		outbound.Host = upstream.Host
+		rewriteProxyPath(outbound, stripPrefix)
+		prepareUpstreamHeaders(outbound, stripAuthorization)
 	}
+}
+
+func rewriteProxyPath(request *http.Request, stripPrefix string) {
+	if stripPrefix == "" {
+		return
+	}
+
+	trimmed := strings.TrimPrefix(request.URL.Path, stripPrefix)
+	if trimmed == "" {
+		trimmed = "/"
+	} else if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	request.URL.Path = trimmed
 }
 
 func proxyErrorHandler(response http.ResponseWriter, _ *http.Request, _ error) {

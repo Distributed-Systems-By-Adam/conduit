@@ -49,10 +49,11 @@ func (writer *captureWriter) WriteHeader(statusCode int) {
 // Capture proxies the request and returns the upstream response without writing to the client.
 func (proxy *Proxy) Capture(request *http.Request, matched *MatchedRoute) (*CapturedResponse, error) {
 	recorder := newCaptureWriter()
-	reverseProxy := httputil.NewSingleHostReverseProxy(matched.Upstream)
-	reverseProxy.Director = proxyDirector(matched.Upstream, matched.StripPrefix)
-	reverseProxy.ErrorHandler = func(response http.ResponseWriter, _ *http.Request, _ error) {
-		http.Error(response, "bad gateway", http.StatusBadGateway)
+	reverseProxy := &httputil.ReverseProxy{
+		Rewrite: proxyRewrite(matched.Upstream, matched.StripPrefix, proxy.stripAuthorization),
+		ErrorHandler: func(response http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(response, "bad gateway", http.StatusBadGateway)
+		},
 	}
 	reverseProxy.ServeHTTP(recorder, request)
 

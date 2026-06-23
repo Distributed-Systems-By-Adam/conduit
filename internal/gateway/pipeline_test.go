@@ -294,6 +294,7 @@ func pipelineConfig(t *testing.T, env pipelineRuntimeEnv) (*config.Config, func(
 		_, _ = w.Write([]byte("ok"))
 	}))
 
+	blockPrivate := false
 	return &config.Config{
 		Listen:             ":0",
 		SocketPath:         env.socketPath,
@@ -302,6 +303,9 @@ func pipelineConfig(t *testing.T, env pipelineRuntimeEnv) (*config.Config, func(
 		HardCeilingMs:      5000,
 		BodyThresholdBytes: 65536,
 		FailPolicy:         config.FailPolicyClosed,
+		Forward: &config.ForwardConfig{
+			BlockPrivateNetworks: &blockPrivate,
+		},
 		Routes: []config.Route{
 			{Path: "/api/*", Upstream: upstream.URL},
 		},
