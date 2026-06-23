@@ -139,6 +139,8 @@ Start here when something breaks — each file owns a specific layer:
 | `cors` (gateway config) | Gateway | Browser CORS headers and `OPTIONS` preflight handling before plugins |
 | `forward` (gateway config) | Gateway | Validates plugin `ctx.forward()` targets; see [Forward target validation](#forward-target-validation) |
 | `proxy` (gateway config) | Gateway | Upstream reverse-proxy header policy; see [Upstream proxy headers](#upstream-proxy-headers) |
+| `failPolicy` (gateway config) | Gateway | Behavior when the Deno runtime is unavailable: `"closed"` (503, default) or `"open"` (proxy without plugins); see [Plugin runtime fail policy](#plugin-runtime-fail-policy-failpolicy) |
+| `routes[].failPolicy` (gateway config) | Gateway | Per-route override of global `failPolicy`; inherits global default when omitted |
 
 ### CORS (`cors` block)
 
@@ -172,6 +174,25 @@ Implemented in `internal/config/duration.go` and `internal/config/size.go`.
 | Timeouts > 24h | Allowed but logged as a likely misconfiguration on config load |
 
 **Debugging parse errors:** malformed values fail at `config.Load` with `invalid duration format: …` or `invalid size format: …`. Check for internal spaces (`"16 mb"`), unknown units (`"10d"`), or mixed legacy assumptions (numeric timeout values are always milliseconds, not seconds).
+
+### Plugin runtime fail policy (`failPolicy`)
+
+Implemented in `internal/gateway/pipeline.go` (`handleRuntimeUnavailable`).
+
+| Value | When runtime IPC pool cannot be acquired |
+|---|---|
+| `closed` (default) | `503 plugin runtime unavailable` — no upstream proxy |
+| `open` | Skip plugin hooks; proxy to matched upstream |
+
+| Scope | Detail |
+|---|---|
+| Global | `failPolicy` in top-level config; applied to all routes unless overridden |
+| Per-route | `routes[].failPolicy`; inherits global when omitted (`ApplyDefaults` in `config.go`) |
+| No plugins | If `pluginsDir` has no loadable plugins, runtime acquisition is skipped entirely — fail policy does not apply |
+
+**Production default:** keep `closed` when plugins enforce security. Use per-route `open` only for routes that must stay reachable during runtime outages (e.g. `/health`).
+
+**Not the same as hook timeout:** `hookTimeoutMs` / `hardCeilingMs` govern individual hook execution; exceeding them logs a warning and the gateway continues proxying.
 
 ### Unix socket ownership
 

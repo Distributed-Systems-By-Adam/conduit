@@ -254,6 +254,41 @@ The gateway strips hop-by-hop headers and overwrites `X-Forwarded-For` / `X-Forw
 |---|---|
 | `stripAuthorization` | When `true`, removes the inbound `Authorization` header before sending the request upstream. Default `false`. Enable when upstream services should not receive client credentials. |
 
+### Plugin runtime fail policy (`failPolicy`)
+
+Controls what happens when the Deno plugin runtime is **unavailable** — for example the runtime process crashed, the IPC socket is missing, or the worker pool cannot be reached. This applies only when plugins are configured (`pluginsDir` is non-empty).
+
+```json
+{
+  "failPolicy": "closed",
+  "routes": [
+    {
+      "path": "/api/*",
+      "upstream": "http://localhost:3001"
+    },
+    {
+      "path": "/health",
+      "upstream": "http://localhost:3001",
+      "failPolicy": "open"
+    }
+  ]
+}
+```
+
+| Value | Behavior when runtime is unavailable |
+|---|---|
+| `"closed"` *(default)* | Return `503` with `plugin runtime unavailable`. Plugins do not run and the request is **not** proxied upstream. |
+| `"open"` | Skip plugins and proxy to the matched upstream as if no hooks were configured. |
+
+| Field | Purpose |
+|---|---|
+| `failPolicy` | Global default for all routes. Default `"closed"`. |
+| `routes[].failPolicy` | Optional per-route override. Inherits the global value when omitted. |
+
+Use `"closed"` in production when plugins enforce auth, rate limits, or other security gates — a dead runtime should not silently bypass them. Use `"open"` sparingly, typically for health-check or monitoring routes that must reach upstream even if plugins are down.
+
+> **Note:** This is separate from hook timeouts. If a plugin hook exceeds `hookTimeoutMs`, the gateway logs a warning and continues proxying — it does not trigger the fail policy.
+
 > **Production note:** Conduit serves plain HTTP by default. Terminate TLS at a load balancer or reverse proxy in front of the gateway, or place Conduit on a trusted internal network.
 
 ---
