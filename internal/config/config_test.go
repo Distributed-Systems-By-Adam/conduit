@@ -129,6 +129,40 @@ func TestLoadValidatesForwardSchemes(t *testing.T) {
 	}
 }
 
+func TestLoadParsesDurationAndSizeStrings(t *testing.T) {
+	path := writeTempConfig(t, `{
+		"httpServer": {"readTimeoutMs": "30s", "idleTimeoutMs": "2m"},
+		"bodyThresholdBytes": "64kb",
+		"maxRequestBodyBytes": "16mb"
+	}`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if cfg.HTTPServer.ReadTimeoutMs != 30_000 {
+		t.Errorf("ReadTimeoutMs = %d, want 30000", cfg.HTTPServer.ReadTimeoutMs)
+	}
+	if cfg.HTTPServer.IdleTimeoutMs != 120_000 {
+		t.Errorf("IdleTimeoutMs = %d, want 120000", cfg.HTTPServer.IdleTimeoutMs)
+	}
+	if cfg.BodyThresholdBytes != 65536 {
+		t.Errorf("BodyThresholdBytes = %d, want 65536", cfg.BodyThresholdBytes)
+	}
+	if cfg.MaxRequestBodyBytes != 16*1024*1024 {
+		t.Errorf("MaxRequestBodyBytes = %d, want %d", cfg.MaxRequestBodyBytes, 16*1024*1024)
+	}
+}
+
+func TestLoadRejectsMalformedDuration(t *testing.T) {
+	path := writeTempConfig(t, `{"httpServer": {"readTimeoutMs": "10ss"}}`)
+
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() expected error for malformed duration")
+	}
+}
+
 func writeTempConfig(t *testing.T, contents string) string {
 	t.Helper()
 

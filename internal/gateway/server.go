@@ -51,10 +51,10 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 	server.http = &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           server,
-		ReadHeaderTimeout: durationFromMilliseconds(cfg.HTTPServer.ReadHeaderTimeoutMs),
-		ReadTimeout:       durationFromMilliseconds(cfg.HTTPServer.ReadTimeoutMs),
-		WriteTimeout:      durationFromMilliseconds(cfg.HTTPServer.WriteTimeoutMs),
-		IdleTimeout:       durationFromMilliseconds(cfg.HTTPServer.IdleTimeoutMs),
+		ReadHeaderTimeout: cfg.HTTPServer.ReadHeaderTimeoutMs.Duration(),
+		ReadTimeout:       cfg.HTTPServer.ReadTimeoutMs.Duration(),
+		WriteTimeout:      cfg.HTTPServer.WriteTimeoutMs.Duration(),
+		IdleTimeout:       cfg.HTTPServer.IdleTimeoutMs.Duration(),
 	}
 
 	return server, nil
@@ -113,8 +113,4 @@ func (server *Server) ListenAddr() string {
 // String returns a human-readable server description.
 func (server *Server) String() string {
 	return fmt.Sprintf("conduit@%s", server.cfg.Listen)
-}
-
-func durationFromMilliseconds(milliseconds int) time.Duration {
-	return time.Duration(milliseconds) * time.Millisecond
 }

@@ -132,8 +132,9 @@ Start here when something breaks — each file owns a specific layer:
 | `CONDUIT_EXTERNAL_RUNTIME=true` (env) | Gateway | Disables embedded supervisor; expects external socket provider |
 | `CONDUIT_REDIS_URL` (env) | Runtime | Enables cache client wiring for plugin services |
 | `routes[].upstream` (gateway config) | Gateway | Drives `--allow-net` host allowlist generation in embedded mode |
-| `maxRequestBodyBytes` (gateway config) | Gateway | Hard cap on inbound request body size; returns `413` before plugins run (default 16 MiB) |
-| `httpServer` (gateway config) | Gateway | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout` for the HTTP listener (milliseconds; defaults: 10s / 60s / 60s / 120s) |
+| `bodyThresholdBytes` (gateway config) | Gateway | Inline body threshold for plugin context (default 64 KiB); accepts `"64kb"` or legacy byte integers |
+| `maxRequestBodyBytes` (gateway config) | Gateway | Hard cap on inbound request body size; returns `413` before plugins run (default 16 MiB); accepts `"16mb"` or legacy byte integers (max `1gb`) |
+| `httpServer` (gateway config) | Gateway | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout` for the HTTP listener; accepts duration strings (`"10s"`, `"2m"`) or legacy millisecond integers (defaults: 10s / 60s / 60s / 120s) |
 | `socketPath` / `socketMode` (gateway config) | Gateway + runtime | IPC Unix socket path and permission bits (octal, default `0600`); see [Unix socket ownership](#unix-socket-ownership) |
 | `cors` (gateway config) | Gateway | Browser CORS headers and `OPTIONS` preflight handling before plugins |
 | `forward` (gateway config) | Gateway | Validates plugin `ctx.forward()` targets; see [Forward target validation](#forward-target-validation) |
@@ -152,7 +153,25 @@ Implemented in `internal/gateway/cors.go` and applied in `server.ServeHTTP` **be
 
 **Debugging CORS:** if browser DevTools shows a CORS error but gateway logs show `OPTIONS ... 401` with a plugin name, preflight is not being handled at gateway level — check config load, gateway restart, and that `Origin` matches `allowedOrigins`.
 
-> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, cache/backend endpoints, explicit CORS origin allowlists, and HTTP server timeouts.
+> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, cache/backend endpoints, explicit CORS origin allowlists, HTTP server timeouts, and request body size limits.
+
+### Duration and size parsing
+
+Implemented in `internal/config/duration.go` and `internal/config/size.go`.
+
+| Type | Fields | String format | Legacy numeric |
+|---|---|---|---|
+| Duration | `httpServer.*TimeoutMs` | `"10s"`, `"1500ms"`, `"2m"`, `"1h"` (`ms` / `s` / `m` / `h`) | Milliseconds (`60000` ≡ `"60s"`) |
+| Size | `bodyThresholdBytes`, `maxRequestBodyBytes` | `"64kb"`, `"16mb"`, `"1gb"` (binary units, case-insensitive) | Bytes (`65536` ≡ `"64kb"`) |
+
+| Validation | Detail |
+|---|---|
+| Zero / negative | Rejected for all duration and size fields |
+| Sub-millisecond durations | Rounded up to `1ms` |
+| `maxRequestBodyBytes` cap | Hard limit `1gb`; values above are rejected at parse time |
+| Timeouts > 24h | Allowed but logged as a likely misconfiguration on config load |
+
+**Debugging parse errors:** malformed values fail at `config.Load` with `invalid duration format: …` or `invalid size format: …`. Check for internal spaces (`"16 mb"`), unknown units (`"10d"`), or mixed legacy assumptions (numeric timeout values are always milliseconds, not seconds).
 
 ### Unix socket ownership
 

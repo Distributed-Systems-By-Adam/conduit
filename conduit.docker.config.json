@@ -3,16 +3,16 @@
   "socketPath": "/tmp/conduit.sock",
   "socketMode": "0600",
   "httpServer": {
-    "readHeaderTimeoutMs": 10000,
-    "readTimeoutMs": 60000,
-    "writeTimeoutMs": 60000,
-    "idleTimeoutMs": 120000
+    "readHeaderTimeoutMs": "10s",
+    "readTimeoutMs": "60s",
+    "writeTimeoutMs": "60s",
+    "idleTimeoutMs": "120s"
   },
   "pluginsDir": "./plugins",
   "hookTimeoutMs": 100,
   "hardCeilingMs": 200,
-  "bodyThresholdBytes": 65536,
-  "maxRequestBodyBytes": 16777216,
+  "bodyThresholdBytes": "64kb",
+  "maxRequestBodyBytes": "16mb",
   "pluginPoolSize": 4,
   "failPolicy": "closed",
   "forward": {

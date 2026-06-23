@@ -111,8 +111,8 @@ func (pipeline *Pipeline) buildCtxMap(
 	snapshot, err := gctx.NewSnapshot(
 		request,
 		pipeline.cfgView,
-		pipeline.cfg.BodyThresholdBytes,
-		pipeline.cfg.MaxRequestBodyBytes,
+		int(pipeline.cfg.BodyThresholdBytes),
+		int(pipeline.cfg.MaxRequestBodyBytes),
 		bodyStore,
 	)
 	if err != nil {
@@ -179,7 +179,7 @@ func (pipeline *Pipeline) proxyUpstream(
 		captured.StatusCode,
 		captured.Headers,
 		captured.Body,
-		pipeline.cfg.BodyThresholdBytes,
+		int(pipeline.cfg.BodyThresholdBytes),
 		bodyStore,
 	)
 

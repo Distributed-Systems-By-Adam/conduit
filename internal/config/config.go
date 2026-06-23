@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,7 @@ const (
 	defaultReadTimeoutMs       = 60_000
 	defaultWriteTimeoutMs      = 60_000
 	defaultIdleTimeoutMs       = 120_000
+	maxReasonableTimeoutMs     = 24 * 60 * 60 * 1000
 )
 
 // FailPolicy controls gateway behavior when the Deno runtime is unavailable.
@@ -43,11 +45,12 @@ type Route struct {
 }
 
 // HTTPServerConfig controls http.Server timeouts for the gateway listener.
+// Each field accepts either a duration string ("60s") or legacy milliseconds.
 type HTTPServerConfig struct {
-	ReadHeaderTimeoutMs int `json:"readHeaderTimeoutMs,omitempty"`
-	ReadTimeoutMs       int `json:"readTimeoutMs,omitempty"`
-	WriteTimeoutMs      int `json:"writeTimeoutMs,omitempty"`
-	IdleTimeoutMs       int `json:"idleTimeoutMs,omitempty"`
+	ReadHeaderTimeoutMs DurationMS `json:"readHeaderTimeoutMs,omitempty"`
+	ReadTimeoutMs       DurationMS `json:"readTimeoutMs,omitempty"`
+	WriteTimeoutMs      DurationMS `json:"writeTimeoutMs,omitempty"`
+	IdleTimeoutMs       DurationMS `json:"idleTimeoutMs,omitempty"`
 }
 
 // ForwardConfig controls plugin ctx.forward() target validation.
@@ -80,8 +83,8 @@ type Config struct {
 	PluginsDir          string            `json:"pluginsDir"`
 	HookTimeoutMs       int               `json:"hookTimeoutMs"`
 	HardCeilingMs       int               `json:"hardCeilingMs"`
-	BodyThresholdBytes  int               `json:"bodyThresholdBytes"`
-	MaxRequestBodyBytes int               `json:"maxRequestBodyBytes"`
+	BodyThresholdBytes  Bytes             `json:"bodyThresholdBytes"`
+	MaxRequestBodyBytes Bytes             `json:"maxRequestBodyBytes"`
 	PluginPoolSize      int               `json:"pluginPoolSize"`
 	FailPolicy          FailPolicy        `json:"failPolicy"`
 	CORS                *CORSConfig       `json:"cors,omitempty"`
@@ -111,7 +114,7 @@ func (cfg *Config) PluginView() map[string]any {
 		PluginPoolSize:     cfg.PluginPoolSize,
 		HookTimeoutMs:      cfg.HookTimeoutMs,
 		HardCeilingMs:      cfg.HardCeilingMs,
-		BodyThresholdBytes: cfg.BodyThresholdBytes,
+		BodyThresholdBytes: int(cfg.BodyThresholdBytes),
 		FailPolicy:         cfg.FailPolicy,
 	}
 	return structToMap(view)
@@ -146,7 +149,31 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	warnUnusualTimeouts(cfg)
 	return cfg, nil
+}
+
+// warnUnusualTimeouts logs (side effect) when an HTTP timeout exceeds 24h,
+// which usually signals a misconfiguration rather than an intentional value.
+func warnUnusualTimeouts(cfg *Config) {
+	if cfg.HTTPServer == nil {
+		return
+	}
+	timeouts := []struct {
+		field string
+		value DurationMS
+	}{
+		{"httpServer.readHeaderTimeoutMs", cfg.HTTPServer.ReadHeaderTimeoutMs},
+		{"httpServer.readTimeoutMs", cfg.HTTPServer.ReadTimeoutMs},
+		{"httpServer.writeTimeoutMs", cfg.HTTPServer.WriteTimeoutMs},
+		{"httpServer.idleTimeoutMs", cfg.HTTPServer.IdleTimeoutMs},
+	}
+	for _, timeout := range timeouts {
+		if timeout.value > maxReasonableTimeoutMs {
+			slog.Warn("http server timeout exceeds 24h; likely misconfiguration",
+				"field", timeout.field, "milliseconds", int64(timeout.value))
+		}
+	}
 }
 
 // ApplyDefaults fills zero-valued configuration fields with package defaults.

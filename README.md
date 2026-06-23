@@ -174,25 +174,33 @@ CORS is a **gateway concern**, not a plugin concern. Your upstream app's own COR
 
 The gateway enforces a maximum inbound body size and HTTP listener timeouts before traffic reaches plugins or upstream services.
 
+Duration and size fields accept **human-readable strings** (preferred) or **legacy numeric values** (milliseconds for timeouts, bytes for sizes).
+
 ```json
 {
-  "maxRequestBodyBytes": 16777216,
+  "bodyThresholdBytes": "64kb",
+  "maxRequestBodyBytes": "16mb",
   "httpServer": {
-    "readHeaderTimeoutMs": 10000,
-    "readTimeoutMs": 60000,
-    "writeTimeoutMs": 60000,
-    "idleTimeoutMs": 120000
+    "readHeaderTimeoutMs": "10s",
+    "readTimeoutMs": "60s",
+    "writeTimeoutMs": "60s",
+    "idleTimeoutMs": "120s"
   }
 }
 ```
 
 | Field | Purpose |
 |---|---|
-| `maxRequestBodyBytes` | Rejects requests larger than this limit with `413` before plugin hooks run. Default `16777216` (16 MiB). |
-| `httpServer.readHeaderTimeoutMs` | Max time to read request headers. Default `10000`. |
-| `httpServer.readTimeoutMs` | Max time to read the full request body. Default `60000`. |
-| `httpServer.writeTimeoutMs` | Max time to write the response. Default `60000`. |
-| `httpServer.idleTimeoutMs` | Max idle time on keep-alive connections. Default `120000`. |
+| `bodyThresholdBytes` | Bodies at or below this size are inlined in `ctx`; larger bodies are spilled to the body store. Default `"64kb"` (65536 bytes). |
+| `maxRequestBodyBytes` | Rejects requests larger than this limit with `413` before plugin hooks run. Default `"16mb"` (16 MiB). |
+| `httpServer.readHeaderTimeoutMs` | Max time to read request headers. Default `"10s"`. |
+| `httpServer.readTimeoutMs` | Max time to read the full request body. Default `"60s"`. |
+| `httpServer.writeTimeoutMs` | Max time to write the response. Default `"60s"`. |
+| `httpServer.idleTimeoutMs` | Max idle time on keep-alive connections. Default `"120s"`. |
+
+**Duration strings** (`httpServer.*TimeoutMs`): `ms`, `s`, `m`, `h` — e.g. `"1500ms"`, `"60s"`, `"2m"`, `"1h"`. Legacy numbers are treated as milliseconds (`60000` ≡ `"60s"`). Zero and negative values are rejected.
+
+**Size strings** (`bodyThresholdBytes`, `maxRequestBodyBytes`): `b`, `kb`, `mb`, `gb` (binary units, case-insensitive) — e.g. `"64kb"`, `"16MB"`. Legacy numbers are treated as bytes (`65536` ≡ `"64kb"`). `maxRequestBodyBytes` is capped at `1gb`.
 
 ### Plugin forward targets (`ctx.forward`)
 
