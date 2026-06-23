@@ -53,15 +53,22 @@ Conduit is split into two runtime domains that communicate over a Unix socket:
 | **Transport layer** | Strict framing + worker protocol contracts between all three layers |
 
 ```mermaid
-flowchart LR
-  client[Client Request] --> gateway[Go Gateway]
-  gateway --> supervisor[Runtime Supervisor]
-  supervisor --> runtimePool[Deno WorkerPool]
-  runtimePool --> pluginChain[Plugin Hooks]
-  pluginChain --> upstream[Upstream Service]
-  upstream --> pluginChain
-  pluginChain --> gateway
-  gateway --> client
+sequenceDiagram
+  participant Client
+  participant Gateway as Go Gateway
+  participant Supervisor as Runtime Supervisor
+  participant Pool as Deno WorkerPool
+  participant Plugins as Plugin Hooks
+  participant Upstream as Upstream Service
+
+  Client->>Gateway: Client Request
+  Gateway->>Supervisor: Forward request
+  Supervisor->>Pool: Dispatch runtime execution
+  Pool->>Plugins: Execute plugin chain
+  Plugins->>Upstream: Call upstream service
+  Upstream-->>Plugins: Response
+  Plugins-->>Gateway: Processed response
+  Gateway-->>Client: Final response
 ```
 
 ### Boundaries you must preserve
