@@ -79,6 +79,10 @@ func (pipeline *Pipeline) Handle(
 
 	ctxMap, err := pipeline.buildCtxMap(request, trace.id, bodyStore)
 	if err != nil {
+		if gctx.IsRequestBodyTooLarge(err) {
+			http.Error(recorder, "request entity too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(recorder, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -104,7 +108,13 @@ func (pipeline *Pipeline) buildCtxMap(
 	traceID string,
 	bodyStore *gctx.BodyStore,
 ) (map[string]any, error) {
-	snapshot, err := gctx.NewSnapshot(request, pipeline.cfgView, pipeline.cfg.BodyThresholdBytes, bodyStore)
+	snapshot, err := gctx.NewSnapshot(
+		request,
+		pipeline.cfgView,
+		pipeline.cfg.BodyThresholdBytes,
+		pipeline.cfg.MaxRequestBodyBytes,
+		bodyStore,
+	)
 	if err != nil {
 		return nil, err
 	}

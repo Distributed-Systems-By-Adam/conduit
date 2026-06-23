@@ -10,7 +10,7 @@ import (
 func TestNewSnapshotFromRequest(t *testing.T) {
 	request := httptestRequest(t, "POST", "/api/users?role=admin", `{"name":"alice"}`, "application/json")
 
-	snapshot, err := NewSnapshot(request, map[string]any{"env": "test"}, 65536, NewBodyStore())
+	snapshot, err := NewSnapshot(request, map[string]any{"env": "test"}, 65536, 16*1024*1024, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -45,7 +45,7 @@ func TestNewSnapshotOmitsLargeBinaryBody(t *testing.T) {
 	request := httptestRequest(t, "PUT", "/upload", string(largeBody), "application/octet-stream")
 
 	store := NewBodyStore()
-	snapshot, err := NewSnapshot(request, nil, 65536, store)
+	snapshot, err := NewSnapshot(request, nil, 65536, 16*1024*1024, store)
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -71,7 +71,7 @@ func TestNewSnapshotOmitsLargeBinaryBody(t *testing.T) {
 
 func TestSnapshotToMapRoundTrip(t *testing.T) {
 	request := httptestRequest(t, "GET", "/health", "", "")
-	snapshot, err := NewSnapshot(request, nil, 65536, NewBodyStore())
+	snapshot, err := NewSnapshot(request, nil, 65536, 16*1024*1024, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}
@@ -82,6 +82,16 @@ func TestSnapshotToMapRoundTrip(t *testing.T) {
 	}
 	if asMap["state"] == nil {
 		t.Fatal("state missing from map")
+	}
+}
+
+func TestNewSnapshotRejectsOversizedBody(t *testing.T) {
+	largeBody := bytes.Repeat([]byte("x"), 2048)
+	request := httptestRequest(t, "POST", "/api/users", string(largeBody), "text/plain")
+
+	_, err := NewSnapshot(request, nil, 65536, 1024, NewBodyStore())
+	if !IsRequestBodyTooLarge(err) {
+		t.Fatalf("NewSnapshot() error = %v, want ErrRequestBodyTooLarge", err)
 	}
 }
 
@@ -100,7 +110,7 @@ func httptestRequest(t *testing.T, method, target, body, contentType string) *ht
 
 func TestSnapshotJSONShape(t *testing.T) {
 	request := httptestRequest(t, "GET", "/x", "", "")
-	snapshot, err := NewSnapshot(request, nil, 65536, NewBodyStore())
+	snapshot, err := NewSnapshot(request, nil, 65536, 16*1024*1024, NewBodyStore())
 	if err != nil {
 		t.Fatalf("NewSnapshot() error = %v", err)
 	}

@@ -2,12 +2,24 @@ package gctx
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 )
 
-const defaultBodyThresholdBytes = 65536
+// ErrRequestBodyTooLarge is returned when the inbound body exceeds the configured limit.
+var ErrRequestBodyTooLarge = errors.New("request body too large")
+
+// IsRequestBodyTooLarge reports whether err indicates an oversized request body.
+func IsRequestBodyTooLarge(err error) bool {
+	return errors.Is(err, ErrRequestBodyTooLarge)
+}
+
+const (
+	defaultBodyThresholdBytes    = 65536
+	defaultMaxRequestBodyBytes   = 16 * 1024 * 1024
+)
 
 // Snapshot is the serializable gateway context sent to the Deno runtime.
 type Snapshot struct {
@@ -48,10 +60,14 @@ func NewSnapshot(
 	request *http.Request,
 	cfg map[string]any,
 	bodyThresholdBytes int,
+	maxRequestBodyBytes int,
 	store *BodyStore,
 ) (*Snapshot, error) {
 	if bodyThresholdBytes <= 0 {
 		bodyThresholdBytes = defaultBodyThresholdBytes
+	}
+	if maxRequestBodyBytes <= 0 {
+		maxRequestBodyBytes = defaultMaxRequestBodyBytes
 	}
 	if store == nil {
 		store = NewBodyStore()
@@ -71,7 +87,7 @@ func NewSnapshot(
 		Config: copyConfig(cfg),
 	}
 
-	if err := attachRequestBody(request, &snapshot.Request, bodyThresholdBytes, store); err != nil {
+	if err := attachRequestBody(request, &snapshot.Request, bodyThresholdBytes, maxRequestBodyBytes, store); err != nil {
 		return nil, err
 	}
 
@@ -96,18 +112,13 @@ func attachRequestBody(
 	request *http.Request,
 	reqSnapshot *RequestSnapshot,
 	threshold int,
+	maxRequestBodyBytes int,
 	store *BodyStore,
 ) error {
-	if request.Body == nil {
-		return nil
-	}
-
-	bodyBytes, err := io.ReadAll(request.Body)
+	bodyBytes, err := readBoundedRequestBody(request, int64(maxRequestBodyBytes))
 	if err != nil {
 		return err
 	}
-	request.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
-
 	if len(bodyBytes) == 0 {
 		return nil
 	}
@@ -130,6 +141,25 @@ func attachRequestBody(
 
 	reqSnapshot.Body = string(bodyBytes)
 	return nil
+}
+
+func readBoundedRequestBody(request *http.Request, maxBytes int64) ([]byte, error) {
+	if request.Body == nil {
+		return nil, nil
+	}
+
+	limitedBody := http.MaxBytesReader(nil, request.Body, maxBytes)
+	bodyBytes, err := io.ReadAll(limitedBody)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return nil, ErrRequestBodyTooLarge
+		}
+		return nil, err
+	}
+
+	request.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
+	return bodyBytes, nil
 }
 
 func copyHeaderMap(headers http.Header) map[string]string {

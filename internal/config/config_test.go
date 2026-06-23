@@ -31,6 +31,9 @@ func TestLoadDefaultConfig(t *testing.T) {
 	if cfg.BodyThresholdBytes != 65536 {
 		t.Errorf("BodyThresholdBytes = %d, want 65536", cfg.BodyThresholdBytes)
 	}
+	if cfg.MaxRequestBodyBytes != 16*1024*1024 {
+		t.Errorf("MaxRequestBodyBytes = %d, want %d", cfg.MaxRequestBodyBytes, 16*1024*1024)
+	}
 	if cfg.PluginPoolSize != 4 {
 		t.Errorf("PluginPoolSize = %d, want 4", cfg.PluginPoolSize)
 	}

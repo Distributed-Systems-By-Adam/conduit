@@ -10,14 +10,15 @@ import (
 )
 
 const (
-	defaultListen             = ":8080"
-	defaultSocketPath         = "/tmp/conduit.sock"
-	defaultPluginsDir         = "./plugins"
-	defaultHookTimeoutMs      = 100
-	defaultHardCeilingMs      = 200
-	defaultBodyThresholdBytes = 65536
-	defaultPluginPoolSize     = 4
-	defaultFailPolicy         = FailPolicyClosed
+	defaultListen              = ":8080"
+	defaultSocketPath          = "/tmp/conduit.sock"
+	defaultPluginsDir          = "./plugins"
+	defaultHookTimeoutMs       = 100
+	defaultHardCeilingMs       = 200
+	defaultBodyThresholdBytes  = 65536
+	defaultMaxRequestBodyBytes = 16 * 1024 * 1024
+	defaultPluginPoolSize      = 4
+	defaultFailPolicy          = FailPolicyClosed
 )
 
 // FailPolicy controls gateway behavior when the Deno runtime is unavailable.
@@ -46,16 +47,17 @@ type CORSConfig struct {
 
 // Config is the top-level Conduit gateway configuration.
 type Config struct {
-	Listen             string      `json:"listen"`
-	SocketPath         string      `json:"socketPath"`
-	PluginsDir         string      `json:"pluginsDir"`
-	HookTimeoutMs      int         `json:"hookTimeoutMs"`
-	HardCeilingMs      int         `json:"hardCeilingMs"`
-	BodyThresholdBytes int         `json:"bodyThresholdBytes"`
-	PluginPoolSize     int         `json:"pluginPoolSize"`
-	FailPolicy         FailPolicy  `json:"failPolicy"`
-	CORS               *CORSConfig `json:"cors,omitempty"`
-	Routes             []Route     `json:"routes"`
+	Listen              string      `json:"listen"`
+	SocketPath          string      `json:"socketPath"`
+	PluginsDir          string      `json:"pluginsDir"`
+	HookTimeoutMs       int         `json:"hookTimeoutMs"`
+	HardCeilingMs       int         `json:"hardCeilingMs"`
+	BodyThresholdBytes  int         `json:"bodyThresholdBytes"`
+	MaxRequestBodyBytes int         `json:"maxRequestBodyBytes"`
+	PluginPoolSize      int         `json:"pluginPoolSize"`
+	FailPolicy          FailPolicy  `json:"failPolicy"`
+	CORS                *CORSConfig `json:"cors,omitempty"`
+	Routes              []Route     `json:"routes"`
 }
 
 // pluginConfigView is the subset of gateway configuration exposed to plugins
@@ -136,6 +138,9 @@ func applyDefaults(cfg *Config) {
 	if cfg.BodyThresholdBytes == 0 {
 		cfg.BodyThresholdBytes = defaultBodyThresholdBytes
 	}
+	if cfg.MaxRequestBodyBytes == 0 {
+		cfg.MaxRequestBodyBytes = defaultMaxRequestBodyBytes
+	}
 	if cfg.PluginPoolSize == 0 {
 		cfg.PluginPoolSize = defaultPluginPoolSize
 	}
@@ -161,6 +166,9 @@ func validate(cfg *Config) error {
 
 	if cfg.BodyThresholdBytes <= 0 {
 		errs = append(errs, errors.New("bodyThresholdBytes must be positive"))
+	}
+	if cfg.MaxRequestBodyBytes <= 0 {
+		errs = append(errs, errors.New("maxRequestBodyBytes must be positive"))
 	}
 	if cfg.PluginPoolSize <= 0 {
 		errs = append(errs, errors.New("pluginPoolSize must be positive"))

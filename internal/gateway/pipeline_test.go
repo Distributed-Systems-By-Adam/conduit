@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +110,41 @@ func TestPipelineHookTimeoutContinuesToUpstream(t *testing.T) {
 	body, _ := io.ReadAll(response.Body)
 	if string(body) != "ok" {
 		t.Errorf("body = %q, want ok", string(body))
+	}
+}
+
+func TestPipelineRejectsOversizedRequestBody(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	cfg := &config.Config{
+		Listen:               ":0",
+		SocketPath:           filepath.Join("/tmp", fmt.Sprintf("conduit-body-limit-%d.sock", time.Now().UnixNano())),
+		PluginsDir:           t.TempDir(),
+		HookTimeoutMs:        100,
+		HardCeilingMs:        200,
+		BodyThresholdBytes:   65536,
+		MaxRequestBodyBytes:  1024,
+		FailPolicy:           config.FailPolicyClosed,
+		Routes: []config.Route{
+			{Path: "/api/*", Upstream: upstream.URL},
+		},
+	}
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	largeBody := strings.Repeat("x", 2048)
+	response, err := http.Post(server.URL+"/api/users", "text/plain", strings.NewReader(largeBody))
+	if err != nil {
+		t.Fatalf("POST error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", response.StatusCode)
 	}
 }
 
