@@ -13,7 +13,7 @@ Conduit is a programmable API gateway. You customize its behavior by writing **T
 | I want to… | Start here |
 |---|---|
 | Write plugins (TypeScript/Deno dev) | [Quick start](#quick-start) → [Writing plugins](#writing-plugins) |
-| Run the gateway (DevOps / operator) | [Prerequisites](#prerequisites) → [Docker](#docker) |
+| Run the gateway (DevOps / operator) | [Prerequisites](#prerequisites) → [Gateway configuration](#gateway-configuration) → [Docker](#docker) |
 | Add Redis-backed auth or prechecks | [Plugin dependencies](#adding-plugin-dependencies) |
 | See working examples | [`plugins/001-auth.ts`](plugins/001-auth.ts), [`002-logging.ts`](plugins/002-logging.ts), etc. |
 
@@ -125,6 +125,50 @@ curl http://localhost:8080/your-route
 - [`plugins/002-logging.ts`](plugins/002-logging.ts) — log request start/finish, measure duration via `ctx.state`
 - [`plugins/003-header-rewrite.ts`](plugins/003-header-rewrite.ts) — rewrite response headers in `afterResponse`
 - [`plugins/004-route-control.ts`](plugins/004-route-control.ts) — reject blocked routes or forward selected routes in `beforeRequest`
+
+---
+
+## Gateway configuration
+
+### CORS (browser clients)
+
+If your frontend runs on a different origin than Conduit (e.g. `localhost:3000` → `localhost:8090`), enable gateway-level CORS in config. Conduit handles `OPTIONS` preflight **before** plugins run.
+
+```json
+{
+  "listen": ":8090",
+  "cors": {
+    "allowedOrigins": [
+      "http://localhost:3000",
+      "http://localhost:5173"
+    ],
+    "allowCredentials": true
+  },
+  "routes": [
+    { "path": "/*", "upstream": "http://localhost:8080" }
+  ]
+}
+```
+
+| Field | Purpose |
+|---|---|
+| `allowedOrigins` | Origins allowed to call the gateway. Use explicit URLs in dev/prod. `"*"` allows any origin. |
+| `allowCredentials` | Whether browsers may send cookies / auth headers cross-origin. Default `true` for explicit origins; forced `false` when using `"*"`. |
+| `allowedMethods` | Optional. Defaults to `GET, POST, PUT, PATCH, DELETE, OPTIONS`. |
+| `allowedHeaders` | Optional. Defaults include `Authorization`, `Content-Type`, `Accept`, `Origin`, `X-Requested-With`. |
+| `maxAgeSeconds` | Optional preflight cache duration. Default `86400`. |
+
+**`allowCredentials` in plain terms:** when `true`, the browser is allowed to include cookies and credential-bearing requests (`fetch(..., { credentials: 'include' })`) across origins. The gateway responds with `Access-Control-Allow-Credentials: true` and echoes the specific `Origin` — it cannot be combined with `allowedOrigins: ["*"]`.
+
+**Common setups:**
+
+| Frontend behavior | Config |
+|---|---|
+| Public API, no cookies | `"allowedOrigins": ["*"]` (credentials auto-disabled) |
+| SPA with cookies / session auth | explicit origins + `"allowCredentials": true` |
+| Bearer token only (no cookies) | either works; explicit origins recommended |
+
+CORS is a **gateway concern**, not a plugin concern. Your upstream app's own CORS settings only matter for direct calls to the backend — traffic through Conduit uses the gateway `cors` block.
 
 ---
 

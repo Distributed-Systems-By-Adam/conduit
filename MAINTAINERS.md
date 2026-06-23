@@ -113,6 +113,7 @@ Start here when something breaks — each file owns a specific layer:
 | Socket framing failures | `runtime/transport/ipc.ts` |
 | Worker contract mismatches | `runtime/transport/worker_protocol.ts` |
 | Plugin load ordering, ABI errors | `runtime/plugins/loader.ts` |
+| Browser CORS / preflight failures | `internal/gateway/cors.go`, `internal/gateway/server.go`, gateway `cors` config |
 
 ### Hot reload caveats
 
@@ -131,8 +132,22 @@ Start here when something breaks — each file owns a specific layer:
 | `CONDUIT_EXTERNAL_RUNTIME=true` (env) | Gateway | Disables embedded supervisor; expects external socket provider |
 | `CONDUIT_REDIS_URL` (env) | Runtime | Enables cache client wiring for plugin services |
 | `routes[].upstream` (gateway config) | Gateway | Drives `--allow-net` host allowlist generation in embedded mode |
+| `cors` (gateway config) | Gateway | Browser CORS headers and `OPTIONS` preflight handling before plugins |
 
-> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, and cache/backend endpoints.
+### CORS (`cors` block)
+
+Implemented in `internal/gateway/cors.go` and applied in `server.ServeHTTP` **before** the plugin pipeline.
+
+| Behavior | Detail |
+|---|---|
+| Preflight | `OPTIONS` requests with a matching `Origin` are answered by the gateway (`204`) and never reach plugins or upstream |
+| Response headers | `Access-Control-Allow-Origin` (and credentials headers when enabled) are injected on all gateway responses, including plugin rejects |
+| Wildcard | `allowedOrigins: ["*"]` disables `allowCredentials` (browser spec); validation rejects `*` + `allowCredentials: true` |
+| Defaults | Methods/headers/max-age are filled in when omitted; see `internal/config/config.go` |
+
+**Debugging CORS:** if browser DevTools shows a CORS error but gateway logs show `OPTIONS ... 401` with a plugin name, preflight is not being handled at gateway level — check config load, gateway restart, and that `Origin` matches `allowedOrigins`.
+
+> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, cache/backend endpoints, and explicit CORS origin allowlists.
 
 ---
 
@@ -216,7 +231,8 @@ Start here when something breaks — each file owns a specific layer:
 |---|---|
 | Runtime not ready at startup | Supervisor logs, socket path state; check Deno availability and permissions |
 | Plugin crashes or hook failures | Runtime logs; identify offending plugin/hook; verify loader and worker replacement |
-| Startup / config mismatch | Compare gateway config (`pluginPoolSize`, routes) vs runtime args/env (`--pool-size`, net allowlist) |
+| Startup / config mismatch | Compare gateway config (`pluginPoolSize`, routes, `cors`) vs runtime args/env (`--pool-size`, net allowlist) |
+| Browser CORS errors | Verify `cors.allowedOrigins` includes frontend origin; confirm `OPTIONS` is not reaching plugins (gateway log should not show plugin timing for preflight) |
 | Sidecar connectivity issues | Verify `CONDUIT_EXTERNAL_RUNTIME`, shared socket mount, and runtime listener path match |
 
 ### Log locations

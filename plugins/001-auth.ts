@@ -15,26 +15,9 @@
 
 import type { GatewayContext } from "../runtime/shared/types.ts";
 
-const VALID_BEARER_TOKEN = "dev-token";
-const BEARER_PREFIX = "Bearer ";
-
-function readBearerToken(ctx: GatewayContext): string {
-  const headers = ctx.request?.headers as Record<string, string> | undefined;
-  // Go serializes headers in canonical form ("Authorization").
-  const authHeader = headers?.Authorization ?? headers?.authorization ?? "";
-  if (!authHeader.startsWith(BEARER_PREFIX)) {
-    return "";
-  }
-  return authHeader.slice(BEARER_PREFIX.length).trim();
-}
-
 export default {
   beforeRequest(ctx: GatewayContext): void {
-    const token = readBearerToken(ctx);
-    if (token !== VALID_BEARER_TOKEN) {
-      ctx.reject!(401, "missing or invalid bearer token");
-    }
-
-    ctx.user = { id: "demo-user", role: "admin" };
-  },
+    console.log("hello world!!!!")
+    console.log("show ctx", ctx);
+  }
 };
