@@ -132,6 +132,8 @@ Start here when something breaks — each file owns a specific layer:
 | `CONDUIT_EXTERNAL_RUNTIME=true` (env) | Gateway | Disables embedded supervisor; expects external socket provider |
 | `CONDUIT_REDIS_URL` (env) | Runtime | Enables cache client wiring for plugin services |
 | `routes[].upstream` (gateway config) | Gateway | Drives `--allow-net` host allowlist generation in embedded mode |
+| `httpServer` (gateway config) | Gateway | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout` for the HTTP listener (milliseconds; defaults: 10s / 60s / 60s / 120s) |
+| `socketPath` / `socketMode` (gateway config) | Gateway + runtime | IPC Unix socket path and permission bits (octal, default `0600`); see [Unix socket ownership](#unix-socket-ownership) |
 | `cors` (gateway config) | Gateway | Browser CORS headers and `OPTIONS` preflight handling before plugins |
 
 ### CORS (`cors` block)
@@ -147,7 +149,23 @@ Implemented in `internal/gateway/cors.go` and applied in `server.ServeHTTP` **be
 
 **Debugging CORS:** if browser DevTools shows a CORS error but gateway logs show `OPTIONS ... 401` with a plugin name, preflight is not being handled at gateway level — check config load, gateway restart, and that `Origin` matches `allowedOrigins`.
 
-> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, cache/backend endpoints, and explicit CORS origin allowlists.
+> **Production note:** Local defaults are tuned for development. Production-sensitive values include pool size, network allowlist scope, socket path ownership, cache/backend endpoints, explicit CORS origin allowlists, and HTTP server timeouts.
+
+### Unix socket ownership
+
+The gateway and Deno runtime communicate over a Unix domain socket at `socketPath`. By default the runtime binds the socket and both sides set permissions to **`0600`** (owner read/write only) so other local users cannot connect and bypass the gateway.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `socketMode` | `"0600"` | Octal permission bits; world (other) bits must be `0`. Use `"0660"` when gateway and runtime run as different UIDs in the same group. |
+| `socketPath` | `/tmp/conduit.sock` | Prefer a restricted directory in production (e.g. `/run/conduit/conduit.sock`) with directory permissions that limit who can create or traverse the path. |
+
+**Ownership expectations:**
+
+- **Embedded mode:** The supervisor spawns Deno; the socket is owned by the same user that starts `conduit`. The gateway process must run as that user (or as a group member when using `0660`).
+- **Sidecar mode (`CONDUIT_EXTERNAL_RUNTIME=true`):** The external runtime must create the socket with matching `socketMode` (or equivalent `chmod` after bind). Mount a shared volume only between gateway and runtime containers; do not expose the socket path to unrelated workloads.
+
+The runtime applies `chmod` immediately after `Deno.listen`. The supervisor verifies the resulting mode after readiness (it does not re-`chmod` an active listener).
 
 ---
 

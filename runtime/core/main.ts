@@ -8,6 +8,10 @@ import { serveConnection } from "../transport/ipc.ts";
 import { createPluginWatcher } from "../plugins/plugin-watcher.ts";
 import { WorkerPool } from "./pool.ts";
 import { logRuntime, logRuntimeError } from "../infra/runtime-logger.ts";
+import {
+  parseSocketMode,
+  restrictSocketPermissions,
+} from "../infra/socket-permissions.ts";
 import { parseArgs } from "../shared/runtime-options.ts";
 
 async function main(): Promise<void> {
@@ -32,6 +36,10 @@ async function main(): Promise<void> {
     transport: "unix",
     path: options.socketPath,
   });
+  await restrictSocketPermissions(
+    options.socketPath,
+    parseSocketMode(options.socketMode),
+  );
 
   for await (const conn of listener) {
     serveConnection(conn, pool).catch((error) => {

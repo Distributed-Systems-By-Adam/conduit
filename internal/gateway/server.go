@@ -29,6 +29,8 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 		logger = slog.Default()
 	}
 
+	config.ApplyDefaults(cfg)
+
 	router, err := NewRouter(cfg.Routes)
 	if err != nil {
 		return nil, err
@@ -47,8 +49,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 		logger:   logger,
 	}
 	server.http = &http.Server{
-		Addr:    cfg.Listen,
-		Handler: server,
+		Addr:              cfg.Listen,
+		Handler:           server,
+		ReadHeaderTimeout: durationFromMilliseconds(cfg.HTTPServer.ReadHeaderTimeoutMs),
+		ReadTimeout:       durationFromMilliseconds(cfg.HTTPServer.ReadTimeoutMs),
+		WriteTimeout:      durationFromMilliseconds(cfg.HTTPServer.WriteTimeoutMs),
+		IdleTimeout:       durationFromMilliseconds(cfg.HTTPServer.IdleTimeoutMs),
 	}
 
 	return server, nil
@@ -107,4 +113,8 @@ func (server *Server) ListenAddr() string {
 // String returns a human-readable server description.
 func (server *Server) String() string {
 	return fmt.Sprintf("conduit@%s", server.cfg.Listen)
+}
+
+func durationFromMilliseconds(milliseconds int) time.Duration {
+	return time.Duration(milliseconds) * time.Millisecond
 }

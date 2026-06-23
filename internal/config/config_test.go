@@ -19,6 +19,21 @@ func TestLoadDefaultConfig(t *testing.T) {
 	if cfg.SocketPath != "/tmp/conduit.sock" {
 		t.Errorf("SocketPath = %q, want /tmp/conduit.sock", cfg.SocketPath)
 	}
+	if cfg.SocketMode != defaultSocketMode {
+		t.Errorf("SocketMode = %q, want %q", cfg.SocketMode, defaultSocketMode)
+	}
+	if cfg.HTTPServer.ReadHeaderTimeoutMs != defaultReadHeaderTimeoutMs {
+		t.Errorf("HTTPServer.ReadHeaderTimeoutMs = %d, want %d", cfg.HTTPServer.ReadHeaderTimeoutMs, defaultReadHeaderTimeoutMs)
+	}
+	if cfg.HTTPServer.ReadTimeoutMs != defaultReadTimeoutMs {
+		t.Errorf("HTTPServer.ReadTimeoutMs = %d, want %d", cfg.HTTPServer.ReadTimeoutMs, defaultReadTimeoutMs)
+	}
+	if cfg.HTTPServer.WriteTimeoutMs != defaultWriteTimeoutMs {
+		t.Errorf("HTTPServer.WriteTimeoutMs = %d, want %d", cfg.HTTPServer.WriteTimeoutMs, defaultWriteTimeoutMs)
+	}
+	if cfg.HTTPServer.IdleTimeoutMs != defaultIdleTimeoutMs {
+		t.Errorf("HTTPServer.IdleTimeoutMs = %d, want %d", cfg.HTTPServer.IdleTimeoutMs, defaultIdleTimeoutMs)
+	}
 	if cfg.PluginsDir != "./plugins" {
 		t.Errorf("PluginsDir = %q, want ./plugins", cfg.PluginsDir)
 	}
@@ -93,6 +108,15 @@ func TestLoadInheritsGlobalFailPolicyOnRoutes(t *testing.T) {
 
 	if cfg.Routes[0].FailPolicy != FailPolicyOpen {
 		t.Errorf("Routes[0].FailPolicy = %q, want open", cfg.Routes[0].FailPolicy)
+	}
+}
+
+func TestLoadValidatesSocketMode(t *testing.T) {
+	path := writeTempConfig(t, `{"socketMode": "0777"}`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() expected validation error for world-accessible socketMode")
 	}
 }
 

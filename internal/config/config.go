@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +20,11 @@ const (
 	defaultMaxRequestBodyBytes = 16 * 1024 * 1024
 	defaultPluginPoolSize      = 4
 	defaultFailPolicy          = FailPolicyClosed
+	defaultSocketMode          = "0600"
+	defaultReadHeaderTimeoutMs = 10_000
+	defaultReadTimeoutMs       = 60_000
+	defaultWriteTimeoutMs      = 60_000
+	defaultIdleTimeoutMs       = 120_000
 )
 
 // FailPolicy controls gateway behavior when the Deno runtime is unavailable.
@@ -36,6 +42,14 @@ type Route struct {
 	FailPolicy FailPolicy `json:"failPolicy,omitempty"`
 }
 
+// HTTPServerConfig controls http.Server timeouts for the gateway listener.
+type HTTPServerConfig struct {
+	ReadHeaderTimeoutMs int `json:"readHeaderTimeoutMs,omitempty"`
+	ReadTimeoutMs       int `json:"readTimeoutMs,omitempty"`
+	WriteTimeoutMs      int `json:"writeTimeoutMs,omitempty"`
+	IdleTimeoutMs       int `json:"idleTimeoutMs,omitempty"`
+}
+
 // CORSConfig controls gateway-level cross-origin browser access.
 type CORSConfig struct {
 	AllowedOrigins   []string `json:"allowedOrigins"`
@@ -47,17 +61,19 @@ type CORSConfig struct {
 
 // Config is the top-level Conduit gateway configuration.
 type Config struct {
-	Listen              string      `json:"listen"`
-	SocketPath          string      `json:"socketPath"`
-	PluginsDir          string      `json:"pluginsDir"`
-	HookTimeoutMs       int         `json:"hookTimeoutMs"`
-	HardCeilingMs       int         `json:"hardCeilingMs"`
-	BodyThresholdBytes  int         `json:"bodyThresholdBytes"`
-	MaxRequestBodyBytes int         `json:"maxRequestBodyBytes"`
-	PluginPoolSize      int         `json:"pluginPoolSize"`
-	FailPolicy          FailPolicy  `json:"failPolicy"`
-	CORS                *CORSConfig `json:"cors,omitempty"`
-	Routes              []Route     `json:"routes"`
+	Listen              string            `json:"listen"`
+	SocketPath          string            `json:"socketPath"`
+	SocketMode          string            `json:"socketMode,omitempty"`
+	HTTPServer          *HTTPServerConfig `json:"httpServer,omitempty"`
+	PluginsDir          string            `json:"pluginsDir"`
+	HookTimeoutMs       int               `json:"hookTimeoutMs"`
+	HardCeilingMs       int               `json:"hardCeilingMs"`
+	BodyThresholdBytes  int               `json:"bodyThresholdBytes"`
+	MaxRequestBodyBytes int               `json:"maxRequestBodyBytes"`
+	PluginPoolSize      int               `json:"pluginPoolSize"`
+	FailPolicy          FailPolicy        `json:"failPolicy"`
+	CORS                *CORSConfig       `json:"cors,omitempty"`
+	Routes              []Route           `json:"routes"`
 }
 
 // pluginConfigView is the subset of gateway configuration exposed to plugins
@@ -111,7 +127,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 
-	applyDefaults(cfg)
+	ApplyDefaults(cfg)
 	if err := validate(cfg); err != nil {
 		return nil, err
 	}
@@ -119,13 +135,18 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-func applyDefaults(cfg *Config) {
+// ApplyDefaults fills zero-valued configuration fields with package defaults.
+func ApplyDefaults(cfg *Config) {
 	if cfg.Listen == "" {
 		cfg.Listen = defaultListen
 	}
 	if cfg.SocketPath == "" {
 		cfg.SocketPath = defaultSocketPath
 	}
+	if cfg.SocketMode == "" {
+		cfg.SocketMode = defaultSocketMode
+	}
+	applyHTTPServerDefaults(cfg)
 	if cfg.PluginsDir == "" {
 		cfg.PluginsDir = defaultPluginsDir
 	}
@@ -158,6 +179,24 @@ func applyDefaults(cfg *Config) {
 	}
 }
 
+func applyHTTPServerDefaults(cfg *Config) {
+	if cfg.HTTPServer == nil {
+		cfg.HTTPServer = &HTTPServerConfig{}
+	}
+	if cfg.HTTPServer.ReadHeaderTimeoutMs == 0 {
+		cfg.HTTPServer.ReadHeaderTimeoutMs = defaultReadHeaderTimeoutMs
+	}
+	if cfg.HTTPServer.ReadTimeoutMs == 0 {
+		cfg.HTTPServer.ReadTimeoutMs = defaultReadTimeoutMs
+	}
+	if cfg.HTTPServer.WriteTimeoutMs == 0 {
+		cfg.HTTPServer.WriteTimeoutMs = defaultWriteTimeoutMs
+	}
+	if cfg.HTTPServer.IdleTimeoutMs == 0 {
+		cfg.HTTPServer.IdleTimeoutMs = defaultIdleTimeoutMs
+	}
+}
+
 func validate(cfg *Config) error {
 	var errs []error
 
@@ -176,8 +215,53 @@ func validate(cfg *Config) error {
 
 	errs = append(errs, validateRoutes(cfg.Routes)...)
 	errs = append(errs, validateCORS(cfg.CORS)...)
+	errs = append(errs, validateHTTPServer(cfg.HTTPServer)...)
+	errs = append(errs, validateSocketMode(cfg.SocketMode)...)
 
 	return joinErrors(errs)
+}
+
+func validateHTTPServer(httpServer *HTTPServerConfig) []error {
+	if httpServer == nil {
+		return nil
+	}
+
+	var errs []error
+	if httpServer.ReadHeaderTimeoutMs <= 0 {
+		errs = append(errs, errors.New("httpServer.readHeaderTimeoutMs must be positive"))
+	}
+	if httpServer.ReadTimeoutMs <= 0 {
+		errs = append(errs, errors.New("httpServer.readTimeoutMs must be positive"))
+	}
+	if httpServer.WriteTimeoutMs <= 0 {
+		errs = append(errs, errors.New("httpServer.writeTimeoutMs must be positive"))
+	}
+	if httpServer.IdleTimeoutMs <= 0 {
+		errs = append(errs, errors.New("httpServer.idleTimeoutMs must be positive"))
+	}
+	return errs
+}
+
+func validateSocketMode(rawMode string) []error {
+	if _, err := ParseSocketFileMode(rawMode); err != nil {
+		return []error{fmt.Errorf("socketMode: %w", err)}
+	}
+	return nil
+}
+
+// ParseSocketFileMode parses an octal socketMode string (e.g. "0600") into permission bits.
+// World (other) access bits must be zero so the socket is not world-accessible.
+func ParseSocketFileMode(rawMode string) (os.FileMode, error) {
+	parsed, err := strconv.ParseUint(strings.TrimSpace(rawMode), 8, 32)
+	if err != nil {
+		return 0, fmt.Errorf("must be octal (e.g. %q)", defaultSocketMode)
+	}
+
+	mode := os.FileMode(parsed)
+	if mode&0o007 != 0 {
+		return 0, errors.New("must not grant access to others (world bits must be 0)")
+	}
+	return mode, nil
 }
 
 func validateCORS(cors *CORSConfig) []error {

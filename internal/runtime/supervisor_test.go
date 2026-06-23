@@ -53,6 +53,7 @@ func TestSupervisorRestartsAfterCrash(t *testing.T) {
 	}()
 
 	waitForSocketFile(t, socketPath, 10*time.Second)
+	assertSocketPermissions(t, socketPath, 0o600)
 
 	pid := readRuntimePID(t, socketPath)
 	if pid == 0 {
@@ -82,6 +83,18 @@ func waitForSocketFile(t *testing.T, socketPath string, timeout time.Duration) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("socket %q not ready within %s", socketPath, timeout)
+}
+
+func assertSocketPermissions(t *testing.T, socketPath string, wantPerm os.FileMode) {
+	t.Helper()
+
+	info, err := os.Stat(socketPath)
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+	if got := info.Mode().Perm(); got != wantPerm {
+		t.Errorf("socket permissions = %o, want %o", got, wantPerm)
+	}
 }
 
 func readRuntimePID(t *testing.T, socketPath string) int {

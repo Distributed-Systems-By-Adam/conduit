@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -233,6 +232,8 @@ func (supervisor *Supervisor) waitForProcessExit() error {
 
 // startLocked starts the runtime process. Caller must hold the mutex.
 func (supervisor *Supervisor) startLocked(ctx context.Context) error {
+	config.ApplyDefaults(supervisor.cfg)
+
 	if err := removeStaleSocket(supervisor.cfg.SocketPath); err != nil {
 		return err
 	}
@@ -253,6 +254,13 @@ func (supervisor *Supervisor) startLocked(ctx context.Context) error {
 	supervisor.running = true
 
 	if err := waitForSocket(ctx, supervisor.cfg.SocketPath, cmd.Process); err != nil {
+		_ = supervisor.stopProcessLocked(context.Background(), cmd)
+		supervisor.running = false
+		supervisor.cmd = nil
+		return err
+	}
+
+	if err := ensureSocketPermissions(supervisor.cfg.SocketPath, supervisor.cfg.SocketMode); err != nil {
 		_ = supervisor.stopProcessLocked(context.Background(), cmd)
 		supervisor.running = false
 		supervisor.cmd = nil
@@ -335,6 +343,7 @@ func buildDenoArgs(cfg *config.Config, entrypoint, pluginsDir string) []string {
 	return append(args,
 		entrypoint,
 		"--socket-path", cfg.SocketPath,
+		"--socket-mode", cfg.SocketMode,
 		"--plugins-dir", pluginsDir,
 		"--pool-size", strconv.Itoa(cfg.PluginPoolSize),
 	)
@@ -360,14 +369,16 @@ func upstreamNetHost(upstream string) string {
 	return parsed.Host
 }
 
-// waitForSocket blocks until the runtime socket becomes available or timeout/cancellation occurs.
+// waitForSocket blocks until the runtime socket file exists or timeout/cancellation occurs.
+// It intentionally avoids dialing the socket: a probe connection before the Deno accept
+// loop starts can leave EINVAL on accept (observed on macOS).
 func waitForSocket(ctx context.Context, socketPath string, process *os.Process) error {
 	deadline := time.Now().Add(readinessTimeout)
 	ticker := time.NewTicker(readinessPollInterval)
 	defer ticker.Stop()
 
 	for {
-		if err := tryConnect(socketPath); err == nil {
+		if err := socketFileReady(socketPath); err == nil {
 			return nil
 		}
 
@@ -387,12 +398,36 @@ func waitForSocket(ctx context.Context, socketPath string, process *os.Process) 
 	}
 }
 
-func tryConnect(socketPath string) error {
-	conn, err := net.DialTimeout("unix", socketPath, 100*time.Millisecond)
+func socketFileReady(socketPath string) error {
+	info, err := os.Stat(socketPath)
 	if err != nil {
 		return err
 	}
-	return conn.Close()
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("socket path %q exists but is not a unix socket", socketPath)
+	}
+	return nil
+}
+
+func ensureSocketPermissions(socketPath, rawMode string) error {
+	expected, err := config.ParseSocketFileMode(rawMode)
+	if err != nil {
+		return fmt.Errorf("parse socket mode: %w", err)
+	}
+
+	info, err := os.Stat(socketPath)
+	if err != nil {
+		return fmt.Errorf("stat socket %q: %w", socketPath, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("socket path %q exists but is not a unix socket", socketPath)
+	}
+
+	actual := info.Mode().Perm()
+	if actual != expected {
+		return fmt.Errorf("socket %q permissions = %o, want %o", socketPath, actual, expected)
+	}
+	return nil
 }
 
 func removeStaleSocket(socketPath string) error {

@@ -7,9 +7,11 @@
 const DEFAULT_SOCKET_PATH = "/tmp/conduit.sock";
 const DEFAULT_PLUGINS_DIR = "./plugins";
 const DEFAULT_POOL_SIZE = 4;
+const DEFAULT_SOCKET_MODE = "0600";
 
 export interface RuntimeOptions {
   socketPath: string;
+  socketMode: string;
   pluginsDir: string;
   poolSize: number;
 }
@@ -17,6 +19,7 @@ export interface RuntimeOptions {
 export function parseArgs(args: string[]): RuntimeOptions {
   const options: RuntimeOptions = {
     socketPath: DEFAULT_SOCKET_PATH,
+    socketMode: DEFAULT_SOCKET_MODE,
     pluginsDir: DEFAULT_PLUGINS_DIR,
     poolSize: DEFAULT_POOL_SIZE,
   };
@@ -25,6 +28,10 @@ export function parseArgs(args: string[]): RuntimeOptions {
     const arg = args[index];
     if (arg === "--socket-path") {
       options.socketPath = args[++index] ?? options.socketPath;
+      continue;
+    }
+    if (arg === "--socket-mode") {
+      options.socketMode = args[++index] ?? options.socketMode;
       continue;
     }
     if (arg === "--plugins-dir") {

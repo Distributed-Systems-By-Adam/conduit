@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"conduit/internal/config"
 )
@@ -78,5 +79,36 @@ func TestServerReturnsNotFoundForUnknownPath(t *testing.T) {
 
 	if response.StatusCode != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", response.StatusCode)
+	}
+}
+
+func TestServerAppliesConfiguredTimeouts(t *testing.T) {
+	cfg := &config.Config{
+		Listen: ":0",
+		HTTPServer: &config.HTTPServerConfig{
+			ReadHeaderTimeoutMs: 5_000,
+			ReadTimeoutMs:       6_000,
+			WriteTimeoutMs:      7_000,
+			IdleTimeoutMs:       8_000,
+		},
+		Routes: []config.Route{},
+	}
+
+	server, err := NewServer(cfg, slog.Default())
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+
+	if server.http.ReadHeaderTimeout != 5*time.Second {
+		t.Errorf("ReadHeaderTimeout = %s, want 5s", server.http.ReadHeaderTimeout)
+	}
+	if server.http.ReadTimeout != 6*time.Second {
+		t.Errorf("ReadTimeout = %s, want 6s", server.http.ReadTimeout)
+	}
+	if server.http.WriteTimeout != 7*time.Second {
+		t.Errorf("WriteTimeout = %s, want 7s", server.http.WriteTimeout)
+	}
+	if server.http.IdleTimeout != 8*time.Second {
+		t.Errorf("IdleTimeout = %s, want 8s", server.http.IdleTimeout)
 	}
 }
