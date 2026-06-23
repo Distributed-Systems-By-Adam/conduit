@@ -1,8 +1,8 @@
 # Conduit Gateway
 
-Conduit is a programmable API gateway. You customize its behavior by writing **TypeScript plugins** — drop a file in `./plugins` and Conduit runs it on every request.
+Conduit is a programmable API gateway. You shape its behavior by writing **TypeScript plugins** — drop a file in `./plugins` and Conduit runs it on every request. No recompiling, no restarting. Just save and go.
 
-> **New here?** The Go core proxies traffic and loads your plugins. You don't need to touch it. Your work lives entirely in `./plugins`.
+> **New here?** The Go core proxies traffic and loads your plugins automatically. You don't need to touch it. Your work lives entirely in `./plugins`.
 >
 > Maintaining runtime internals instead? See `MAINTAINERS.md` for architecture boundaries, change playbooks, and merge quality gates.
 
@@ -12,10 +12,24 @@ Conduit is a programmable API gateway. You customize its behavior by writing **T
 
 | I want to… | Start here |
 |---|---|
-| Write plugins (TypeScript/Deno dev) | [Quick start](#quick-start) → [Writing plugins](#writing-plugins) |
+| Write plugins (TypeScript/Deno dev) | [Prerequisites](#prerequisites) → [Quick start](#quick-start) → [Writing plugins](#writing-plugins) |
 | Run the gateway (DevOps / operator) | [Prerequisites](#prerequisites) → [Gateway configuration](#gateway-configuration) → [Docker](#docker) |
 | Add Redis-backed auth or prechecks | [Plugin dependencies](#adding-plugin-dependencies) |
 | See working examples | [`plugins/001-auth.ts`](plugins/001-auth.ts), [`002-logging.ts`](plugins/002-logging.ts), etc. |
+
+---
+
+## Prerequisites
+
+**To write plugins**, you need:
+
+- [Deno](https://deno.com/) 1.46+ — for types and `deno test`
+
+**To run the gateway locally**, you also need:
+
+- Go 1.25.5+
+
+Plugin authors working against a shared or Docker-hosted gateway may only need Deno (or any TypeScript-capable editor) plus access to `./plugins`.
 
 ---
 
@@ -153,12 +167,12 @@ If your frontend runs on a different origin than Conduit (e.g. `localhost:3000` 
 | Field | Purpose |
 |---|---|
 | `allowedOrigins` | Origins allowed to call the gateway. Use explicit URLs in dev/prod. `"*"` allows any origin. |
-| `allowCredentials` | Whether browsers may send cookies / auth headers cross-origin. Default `true` for explicit origins; forced `false` when using `"*"`. |
+| `allowCredentials` | Whether browsers may send cookies / auth headers cross-origin. Defaults to `true` for explicit origins; forced to `false` when using `"*"`. |
 | `allowedMethods` | Optional. Defaults to `GET, POST, PUT, PATCH, DELETE, OPTIONS`. |
 | `allowedHeaders` | Optional. Defaults include `Authorization`, `Content-Type`, `Accept`, `Origin`, `X-Requested-With`. |
 | `maxAgeSeconds` | Optional preflight cache duration. Default `86400`. |
 
-**`allowCredentials` in plain terms:** when `true`, the browser is allowed to include cookies and credential-bearing requests (`fetch(..., { credentials: 'include' })`) across origins. The gateway responds with `Access-Control-Allow-Credentials: true` and echoes the specific `Origin` — it cannot be combined with `allowedOrigins: ["*"]`.
+**`allowCredentials` in plain terms:** when `true`, the browser is allowed to include cookies and credential-bearing requests (`fetch(..., { credentials: 'include' })`) across origins. The gateway responds with `Access-Control-Allow-Credentials: true` and echoes the specific `Origin` — this cannot be combined with `allowedOrigins: ["*"]`.
 
 **Common setups:**
 
@@ -192,13 +206,13 @@ Duration and size fields accept **human-readable strings** (preferred) or **lega
 | Field | Purpose |
 |---|---|
 | `bodyThresholdBytes` | Bodies at or below this size are inlined in `ctx`; larger bodies are spilled to the body store. Default `"64kb"` (65536 bytes). |
-| `maxRequestBodyBytes` | Rejects requests larger than this limit with `413` before plugin hooks run. Default `"16mb"` (16 MiB). |
+| `maxRequestBodyBytes` | Requests larger than this limit are rejected with `413` before plugin hooks run. Default `"16mb"` (16 MiB). |
 | `httpServer.readHeaderTimeoutMs` | Max time to read request headers. Default `"10s"`. |
 | `httpServer.readTimeoutMs` | Max time to read the full request body. Default `"60s"`. |
 | `httpServer.writeTimeoutMs` | Max time to write the response. Default `"60s"`. |
 | `httpServer.idleTimeoutMs` | Max idle time on keep-alive connections. Default `"120s"`. |
 
-**Duration strings** (`httpServer.*TimeoutMs`): `ms`, `s`, `m`, `h` — e.g. `"1500ms"`, `"60s"`, `"2m"`, `"1h"`. Legacy numbers are treated as milliseconds (`60000` ≡ `"60s"`). Zero and negative values are rejected.
+**Duration strings** (`httpServer.*TimeoutMs`): `ms`, `s`, `m`, `h` — e.g. `"1500ms"`, `"60s"`, `"2m"`, `"1h"`. Legacy numbers are treated as milliseconds (`60000` ≡ `"60s"`). Zero and negative values are not accepted.
 
 **Size strings** (`bodyThresholdBytes`, `maxRequestBodyBytes`): `b`, `kb`, `mb`, `gb` (binary units, case-insensitive) — e.g. `"64kb"`, `"16MB"`. Legacy numbers are treated as bytes (`65536` ≡ `"64kb"`). `maxRequestBodyBytes` is capped at `1gb`.
 
@@ -220,9 +234,9 @@ When a plugin calls `ctx.forward(url)`, the gateway validates the target before 
 |---|---|
 | `allowedHosts` | Optional allowlist. Exact hostnames, `*` (any host), or suffix patterns like `.trusted.example`. When omitted, only scheme and private-network rules apply. |
 | `allowedSchemes` | Permitted URL schemes. Default `["http", "https"]`. |
-| `blockPrivateNetworks` | Reject loopback, RFC1918, link-local, and `localhost` targets. Default `true`. Set `false` in local dev if plugins forward to `localhost`. |
+| `blockPrivateNetworks` | Rejects loopback, RFC1918, link-local, and `localhost` targets. Default `true`. Set `false` in local dev if plugins forward to `localhost`. |
 
-Invalid forward targets are logged and the request continues on the matched route instead of proxying to the rejected URL.
+When a forward target doesn't pass validation, it's logged and the request continues on the matched route instead of proxying to the rejected URL.
 
 ### Upstream proxy headers
 
@@ -324,23 +338,53 @@ export default {
 };
 ```
 
-**Start with Redis:**
+**Connect Redis via `CONDUIT_REDIS_URL`:**
+
+The runtime reads a standard Redis connection URL. Set it before starting the gateway (or in `.env` for Docker Compose).
+
+| Setup | `CONDUIT_REDIS_URL` example |
+|---|---|
+| Local, no auth | `redis://localhost:6379` |
+| Password only | `redis://:yourpassword@localhost:6379` |
+| Username + password (Redis ACL) | `redis://myuser:yourpassword@localhost:6379` |
+| Docker Compose (`cache` profile) | `redis://:yourpassword@redis:6379` — host is the compose service name, not `localhost` |
+
+**No password (local dev):**
 
 ```bash
 export CONDUIT_REDIS_URL=redis://localhost:6379
 docker compose --profile cache up --build
 ```
 
-For password-protected Redis:
+**Password-protected Redis:**
 
 ```bash
+# Password-only auth (note the leading colon before the password)
 export CONDUIT_REDIS_URL=redis://:yourpassword@localhost:6379
+docker compose --profile cache up --build
 ```
 
-For team setup, copy `.env.example` to `.env`:
+**Docker Compose with password** — runtime runs inside the compose network, so point at the `redis` service:
+
+```bash
+export CONDUIT_REDIS_URL=redis://:yourpassword@redis:6379
+docker compose --profile cache up --build
+```
+
+If your Redis server uses ACL usernames (Redis 6+):
+
+```bash
+export CONDUIT_REDIS_URL=redis://myuser:yourpassword@localhost:6379
+```
+
+URL-encode special characters in passwords (e.g. `@` → `%40`).
+
+**Team setup** — copy `.env.example` to `.env` and set the URL there:
 
 ```bash
 cp .env.example .env
+# CONDUIT_REDIS_URL=redis://:yourpassword@redis:6379
+docker compose --profile cache up --build
 ```
 
 ### Other dependencies (e.g. JWT)
@@ -368,26 +412,12 @@ export default {
 
 ### Runtime permissions
 
-> **Important:** Plugin dependencies that call external services need network permission in the Deno runtime.
+> **Heads up:** Plugin dependencies that call external services need network permission in the Deno runtime.
 >
 > - **Docker sidecar mode:** update `--allow-net=...` in [`docker-compose.yml`](docker-compose.yml)
 > - **Embedded mode:** the allowlist is built from configured upstream hosts
 >
-> If a dependency needs env vars (API keys, endpoints), ensure the runtime is configured to expose them.
-
----
-
-## Prerequisites
-
-**To write plugins**, you need:
-
-- [Deno](https://deno.com/) 1.46+ — for types and `deno test`
-
-**To run the gateway locally**, you also need:
-
-- Go 1.25.5+
-
-Plugin authors working against a shared or Docker-hosted gateway may only need Deno (or any TypeScript-capable editor) plus access to `./plugins`.
+> If a dependency needs env vars (API keys, endpoints), make sure the runtime is configured to expose them.
 
 ---
 
@@ -438,5 +468,22 @@ docker compose --profile cache --profile db up --build
 To wire plugin cache writes to Redis from the runtime:
 
 ```bash
-export CONDUIT_REDIS_URL=redis://localhost:6379
+# No auth (compose network — host is the redis service name)
+export CONDUIT_REDIS_URL=redis://redis:6379
+
+# Password-protected Redis
+export CONDUIT_REDIS_URL=redis://:yourpassword@redis:6379
+
+docker compose --profile cache up --build
 ```
+
+---
+
+## Getting help
+
+Something not working? Here are a few good places to start:
+
+- **Check the logs** — all plugin errors and rejected requests are logged. If a `traceId` is present, filter with `[trace:<id>]` to follow a request end-to-end.
+- **Browse the bundled examples** in `./plugins` — they cover auth, logging, header rewrites, and route control.
+- **Open an issue** on GitHub if you think you've found a bug or something's missing from the docs.
+- **Contributions are welcome** — PRs, bug reports, and feedback all help.
