@@ -21,6 +21,7 @@ const (
 	defaultMaxRequestBodyBytes = 16 * 1024 * 1024
 	defaultPluginPoolSize      = 4
 	defaultFailPolicy          = FailPolicyClosed
+	defaultPatchPolicy         = PatchPolicyStrip
 	defaultSocketMode          = "0600"
 	defaultReadHeaderTimeoutMs = 10_000
 	defaultReadTimeoutMs       = 60_000
@@ -37,11 +38,20 @@ const (
 	FailPolicyOpen   FailPolicy = "open"
 )
 
+// PatchPolicy controls gateway behavior when a plugin patch violates ACL or invariants.
+type PatchPolicy string
+
+const (
+	PatchPolicyStrip  PatchPolicy = "strip"
+	PatchPolicyStrict PatchPolicy = "strict"
+)
+
 // Route maps an incoming path pattern to an upstream service.
 type Route struct {
-	Path       string     `json:"path"`
-	Upstream   string     `json:"upstream"`
-	FailPolicy FailPolicy `json:"failPolicy,omitempty"`
+	Path        string      `json:"path"`
+	Upstream    string      `json:"upstream"`
+	FailPolicy  FailPolicy  `json:"failPolicy,omitempty"`
+	PatchPolicy PatchPolicy `json:"patchPolicy,omitempty"`
 }
 
 // HTTPServerConfig controls http.Server timeouts for the gateway listener.
@@ -87,6 +97,7 @@ type Config struct {
 	MaxRequestBodyBytes Bytes             `json:"maxRequestBodyBytes"`
 	PluginPoolSize      int               `json:"pluginPoolSize"`
 	FailPolicy          FailPolicy        `json:"failPolicy"`
+	PatchPolicy         PatchPolicy       `json:"patchPolicy,omitempty"`
 	CORS                *CORSConfig       `json:"cors,omitempty"`
 	Forward             *ForwardConfig    `json:"forward,omitempty"`
 	Proxy               *ProxyConfig      `json:"proxy,omitempty"`
@@ -209,6 +220,9 @@ func ApplyDefaults(cfg *Config) {
 	if cfg.FailPolicy == "" {
 		cfg.FailPolicy = defaultFailPolicy
 	}
+	if cfg.PatchPolicy == "" {
+		cfg.PatchPolicy = defaultPatchPolicy
+	}
 	if cfg.Routes == nil {
 		cfg.Routes = []Route{}
 	}
@@ -220,6 +234,9 @@ func ApplyDefaults(cfg *Config) {
 	for i := range cfg.Routes {
 		if cfg.Routes[i].FailPolicy == "" {
 			cfg.Routes[i].FailPolicy = cfg.FailPolicy
+		}
+		if cfg.Routes[i].PatchPolicy == "" {
+			cfg.Routes[i].PatchPolicy = cfg.PatchPolicy
 		}
 	}
 }
@@ -259,6 +276,7 @@ func validate(cfg *Config) error {
 	var errs []error
 
 	errs = append(errs, validateFailPolicy(cfg.FailPolicy, "failPolicy")...)
+	errs = append(errs, validatePatchPolicy(cfg.PatchPolicy, "patchPolicy")...)
 	errs = append(errs, validateTimeouts(cfg.HookTimeoutMs, cfg.HardCeilingMs)...)
 
 	if cfg.BodyThresholdBytes <= 0 {
@@ -421,8 +439,16 @@ func validateRoute(route Route, prefix string) []error {
 	}
 
 	errs = append(errs, validateFailPolicy(route.FailPolicy, prefix+".failPolicy")...)
+	errs = append(errs, validatePatchPolicy(route.PatchPolicy, prefix+".patchPolicy")...)
 
 	return errs
+}
+
+func validatePatchPolicy(policy PatchPolicy, field string) []error {
+	if policy != PatchPolicyStrip && policy != PatchPolicyStrict {
+		return []error{fmt.Errorf("%s must be %q or %q", field, PatchPolicyStrip, PatchPolicyStrict)}
+	}
+	return nil
 }
 
 func validateFailPolicy(policy FailPolicy, field string) []error {

@@ -111,6 +111,45 @@ func TestLoadInheritsGlobalFailPolicyOnRoutes(t *testing.T) {
 	}
 }
 
+func TestLoadAppliesDefaultPatchPolicy(t *testing.T) {
+	path := writeTempConfig(t, `{}`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if cfg.PatchPolicy != PatchPolicyStrip {
+		t.Errorf("PatchPolicy = %q, want strip", cfg.PatchPolicy)
+	}
+}
+
+func TestLoadInheritsGlobalPatchPolicyOnRoutes(t *testing.T) {
+	path := writeTempConfig(t, `{
+		"patchPolicy": "strict",
+		"routes": [
+			{"path": "/api/*", "upstream": "http://localhost:3001"}
+		]
+	}`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if cfg.Routes[0].PatchPolicy != PatchPolicyStrict {
+		t.Errorf("Routes[0].PatchPolicy = %q, want strict", cfg.Routes[0].PatchPolicy)
+	}
+}
+
+func TestLoadValidatesPatchPolicy(t *testing.T) {
+	path := writeTempConfig(t, `{"patchPolicy": "lenient"}`)
+
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() expected validation error for patchPolicy")
+	}
+}
+
 func TestLoadValidatesSocketMode(t *testing.T) {
 	path := writeTempConfig(t, `{"socketMode": "0777"}`)
 
