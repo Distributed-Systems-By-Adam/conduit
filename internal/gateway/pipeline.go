@@ -191,7 +191,7 @@ func (pipeline *Pipeline) proxyUpstream(
 		}
 		*hookClient = refreshed
 
-		decision, err := pipeline.runAfterHooks(request.Context(), *hookClient, ctxMap)
+		decision, err := pipeline.runAfterHooks(request.Context(), *hookClient, ctxMap, &proxyMatch.Route)
 		if err != nil {
 			pipeline.logger.Warn("afterResponse hook failed", "error", err)
 		}
@@ -259,8 +259,9 @@ func (pipeline *Pipeline) runAfterHooks(
 	ctx context.Context,
 	client *ipc.Client,
 	ctxMap map[string]any,
+	route *config.Route,
 ) (hookDecision, error) {
-	return pipeline.runHookChain(ctx, client, ipc.HookAfterResponse, ctxMap, nil)
+	return pipeline.runHookChain(ctx, client, ipc.HookAfterResponse, ctxMap, route)
 }
 
 func (pipeline *Pipeline) runHookChain(
@@ -272,6 +273,7 @@ func (pipeline *Pipeline) runHookChain(
 ) (hookDecision, error) {
 	var decision hookDecision
 	var chainErr error
+	chainState := &hookChainState{}
 
 	for _, pluginID := range pipeline.pluginIDs {
 		output, err := pipeline.timedRoundTripHook(ctx, client, hook, pluginID, ctxMap)
@@ -281,7 +283,12 @@ func (pipeline *Pipeline) runHookChain(
 			continue
 		}
 
-		gctx.ApplyPatch(ctxMap, output.CtxPatch)
+		patchDecision := pipeline.commitHookPatch(ctxMap, output, hook, pluginID, route, chainState)
+		if patchDecision.reject != nil {
+			decision.reject = patchDecision.reject
+			break
+		}
+
 		next, stop := pipeline.applyHookAction(hook, output, route)
 		if next.forwardMatch != nil {
 			decision.forwardMatch = next.forwardMatch

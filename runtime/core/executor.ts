@@ -28,6 +28,7 @@ import {
   RejectSignal,
   toContextSnapshot,
 } from "../context/index.ts";
+import { filterPatchByPolicy } from "./acl.ts";
 import { findPlugin, type LoadedPlugin } from "../plugins/loader.ts";
 import { computePatch, deepClone } from "../patch/patch.ts";
 
@@ -170,15 +171,15 @@ function resolveExecution(
 ): Promise<HookOutput> | HookOutput {
   switch (execution.outcome) {
     case "completed":
-      return buildOutput("continue", baseline, ctx);
+      return buildOutput("continue", plugin, baseline, ctx);
     case "reject":
       return {
-        ...buildOutput("reject", baseline, ctx),
+        ...buildOutput("reject", plugin, baseline, ctx),
         reject: execution.reject,
       };
     case "forward":
       return {
-        ...buildOutput("forward", baseline, ctx),
+        ...buildOutput("forward", plugin, baseline, ctx),
         forward: execution.forward,
       };
     case "failed":
@@ -277,21 +278,38 @@ function formatTracePrefix(input: HookInput): string {
  * Builds final HookOutput from execution result and context diff.
  *
  * Key behavior:
- * - Computes ctxPatch as diff(baseline → mutated context)
- * - If action is "continue" but ctx changed → upgrades to "modify"
- * - Otherwise preserves original action
- *
- * This ensures mutation is always explicitly surfaced to the caller.
+ * - Computes raw patch as diff(baseline → mutated context)
+ * - ACL-filters to allowed policy sections (sole enforcement layer)
+ * - Emits structured violations for stripped sections
+ * - If action is "continue" but clean patch is non-empty → upgrades to "modify"
  */
 function buildOutput(
   action: HookOutput["action"],
+  plugin: LoadedPlugin,
   baseline: ContextSnapshot,
   ctx: GatewayContext,
 ): HookOutput {
-  const ctxPatch = computePatch(baseline, toContextSnapshot(ctx));
-  const hasPatch = Object.keys(ctxPatch).length > 0;
-  if (action === "continue" && hasPatch) {
-    return { action: "modify", ctxPatch };
+  const rawPatch = computePatch(baseline, toContextSnapshot(ctx));
+  const { cleanPatch, violations } = filterPatchByPolicy(
+    plugin.id,
+    plugin.policy,
+    rawPatch,
+  );
+
+  const output: HookOutput = {
+    action: action === "continue" && hasPatchKeys(cleanPatch)
+      ? "modify"
+      : action,
+    ctxPatch: cleanPatch,
+  };
+
+  if (violations.length > 0) {
+    output.violations = violations;
   }
-  return { action, ctxPatch };
+
+  return output;
+}
+
+function hasPatchKeys(patch: ContextSnapshot): boolean {
+  return Object.keys(patch).length > 0;
 }

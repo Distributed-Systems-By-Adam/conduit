@@ -53,12 +53,48 @@ type ForwardInfo struct {
 	Target string `json:"target"`
 }
 
+// WritableSection identifies a ctxPatch section plugins may declare in policy.
+type WritableSection string
+
+const (
+	SectionRequest  WritableSection = "request"
+	SectionResponse WritableSection = "response"
+	SectionState    WritableSection = "state"
+	SectionUser     WritableSection = "user"
+)
+
+// PatchViolationAction is the intended handling for a patch violation.
+type PatchViolationAction string
+
+const (
+	ViolationActionStrip  PatchViolationAction = "strip"
+	ViolationActionReject PatchViolationAction = "reject"
+)
+
+// PatchViolationReason classifies why a patch section was stripped or rejected.
+type PatchViolationReason string
+
+const (
+	ReasonUndeclaredWrite PatchViolationReason = "undeclared_write"
+	ReasonInvariantFailed PatchViolationReason = "invariant_failed"
+	ReasonSafetyReject    PatchViolationReason = "safety_reject"
+)
+
+// PatchViolation is a structured ACL or invariant violation from the runtime.
+type PatchViolation struct {
+	PluginID string               `json:"pluginId"`
+	Section  WritableSection      `json:"section"`
+	Action   PatchViolationAction `json:"action"`
+	Reason   PatchViolationReason `json:"reason"`
+}
+
 // HookOutput is the wire message Deno returns after executing a hook.
 type HookOutput struct {
-	Action   Action         `json:"action"`
-	CtxPatch map[string]any `json:"ctxPatch,omitempty"`
-	Reject   *RejectInfo    `json:"reject,omitempty"`
-	Forward  *ForwardInfo   `json:"forward,omitempty"`
+	Action     Action             `json:"action"`
+	CtxPatch   map[string]any     `json:"ctxPatch,omitempty"`
+	Violations []PatchViolation   `json:"violations,omitempty"`
+	Reject     *RejectInfo        `json:"reject,omitempty"`
+	Forward    *ForwardInfo       `json:"forward,omitempty"`
 }
 
 // WriteMessage frames payload with a 4-byte big-endian length prefix.

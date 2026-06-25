@@ -10,15 +10,25 @@
  *
  * onError runs only when a hook in *this* plugin throws unexpectedly.
  * ctx.reject() is intentional control flow, not an error.
+ *
+ * Committed-read / staged-write: same-hook state round-trip is not supported.
+ * Use a local variable when you need a value again later in this hook.
  */
 
-import type { GatewayContext } from "../runtime/shared/types.ts";
+import type { GatewayContext, PluginPolicy } from "../runtime/shared/types.ts";
 
 const STARTED_AT_MS = "startedAtMs";
 
+export const policy: PluginPolicy = {
+  // Explicit even though this is also the default for missing policy.
+  // Keeping it here makes write scope obvious in code review/history.
+  writes: ["state", "response"],
+};
+
 export default {
   beforeRequest(ctx: GatewayContext): void {
-    ctx.state!.set(STARTED_AT_MS, Date.now());
+    const startedAtMs = Date.now();
+    ctx.state!.set(STARTED_AT_MS, startedAtMs);
 
     ctx.log!.info("request started", {
       method: ctx.request?.method,

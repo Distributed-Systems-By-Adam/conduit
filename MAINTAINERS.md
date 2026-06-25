@@ -330,6 +330,41 @@ Uses `httputil.ReverseProxy.Rewrite` so the standard library strips inbound forw
 
 ---
 
+### E) Patch ACL, invariants, and staged-write semantics
+
+**You're here if:** you're changing how plugin patches are filtered, validated before commit, or how hook context reads/writes behave.
+
+**Role split (do not violate):**
+
+| Layer | Responsibility |
+|---|---|
+| **Deno executor** (`runtime/core/acl.ts`, `executor.ts`) | Sole ACL engine: filter patch vs declared `policy.writes`; emit `cleanPatch` + `violations` |
+| **Go pipeline** (`internal/gateway/pipeline_patch.go`, `internal/gctx/invariants.go`) | Safety re-check (wire shape), **pre-commit invariant preview**, `ApplyPatch` — **no Go-held policy registry** |
+
+**Per-hook pipeline in `runHookChain`:**
+
+```text
+patch → [Deno ACL already applied] → safety re-check → invariant preview → apply
+```
+
+NOT: `patch → apply → detect failure → rollback`.
+
+**v1 structural invariants** (`CheckInvariants`):
+
+| Invariant | Rule |
+|---|---|
+| `request_immutable` | `request` in preview equals current `request` |
+| `user_before_request_only` | `user` changes only in `beforeRequest` |
+| `response_status_once` | `response.status` at most one change per request (pipeline-local tracker) |
+
+On invariant failure: follow `patchPolicy`. **No rollback** — state is never partially committed because invariants run on `(ctx, patch)` preview before `ApplyPatch`.
+
+**Committed-read / staged-write** (`runtime/context/`): hook reads use the committed snapshot; writes stage locally. Plugin API shape is unchanged (`ctx.user =`, `ctx.state.set`). Document behavior changes in `README.md` and `runtime/shared/types.ts` JSDoc — this is an author-facing guarantee, not an implementation detail.
+
+**Do not add:** a Go-side ACL re-filter against a plugin policy registry. That creates split-brain failure modes (Deno strips, Go allows, or vice versa).
+
+---
+
 ## 6. Quality gates and definition of done
 
 ### Required before merge
@@ -392,5 +427,8 @@ Before escalating, gather:
 | **Worker pool** | The set of isolates the Deno runtime keeps warm to execute plugin hooks concurrently |
 | **Hook** | A named plugin function (`onLoad`, `beforeRequest`, `afterResponse`, `onError`) the runtime calls at a specific point in the request lifecycle |
 | **Transport / IPC** | The framing and message contract Go and Deno use to talk over the Unix socket |
-| **Fail policy** | The gateway's behavior (`closed` or `open`) when the Deno runtime can't be reached |
+| `failPolicy` | The gateway's behavior (`closed` or `open`) when the Deno runtime can't be reached |
+| **Patch policy** | Gateway `strip` vs `strict` behavior when ACL or invariant violations occur |
+| **Plugin policy** | Per-plugin `writes[]` declaration — enforced only in Deno (`runtime/core/acl.ts`) |
+| **Staged write** | Hook-local write accumulator; reads show committed ctx until patch commit |
 | **Sidecar mode** | Running the Deno runtime as a separate container/process instead of embedding it in the gateway process |

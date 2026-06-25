@@ -67,6 +67,74 @@ func TestDecodeHookOutput(t *testing.T) {
 	}
 }
 
+func TestDecodeHookOutputViolations(t *testing.T) {
+	payload := []byte(`{
+		"action": "modify",
+		"ctxPatch": {"state": {"ok": true}},
+		"violations": [{
+			"pluginId": "001-auth",
+			"section": "user",
+			"action": "strip",
+			"reason": "undeclared_write"
+		}]
+	}`)
+
+	output, err := DecodeHookOutput(payload)
+	if err != nil {
+		t.Fatalf("DecodeHookOutput() error = %v", err)
+	}
+
+	if len(output.Violations) != 1 {
+		t.Fatalf("Violations len = %d, want 1", len(output.Violations))
+	}
+	violation := output.Violations[0]
+	if violation.PluginID != "001-auth" {
+		t.Errorf("PluginID = %q, want 001-auth", violation.PluginID)
+	}
+	if violation.Section != SectionUser {
+		t.Errorf("Section = %q, want user", violation.Section)
+	}
+	if violation.Action != ViolationActionStrip {
+		t.Errorf("Action = %q, want strip", violation.Action)
+	}
+	if violation.Reason != ReasonUndeclaredWrite {
+		t.Errorf("Reason = %q, want undeclared_write", violation.Reason)
+	}
+}
+
+func TestHookOutputViolationsMarshalRoundTrip(t *testing.T) {
+	original := HookOutput{
+		Action:   ActionModify,
+		CtxPatch: map[string]any{"state": map[string]any{"ok": true}},
+		Violations: []PatchViolation{{
+			PluginID: "001-auth",
+			Section:  SectionUser,
+			Action:   ViolationActionStrip,
+			Reason:   ReasonUndeclaredWrite,
+		}},
+	}
+
+	payload, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+
+	decoded, err := DecodeHookOutput(payload)
+	if err != nil {
+		t.Fatalf("DecodeHookOutput() error = %v", err)
+	}
+
+	if decoded.Action != original.Action {
+		t.Errorf("Action = %q, want %q", decoded.Action, original.Action)
+	}
+	if len(decoded.Violations) != 1 {
+		t.Fatalf("Violations len = %d, want 1", len(decoded.Violations))
+	}
+	if decoded.Violations[0].PluginID != original.Violations[0].PluginID {
+		t.Errorf("PluginID = %q, want %q", decoded.Violations[0].PluginID, original.Violations[0].PluginID)
+	}
+}
+
 func TestClientRoundTripWithStubRuntime(t *testing.T) {
 	socketPath := fmt.Sprintf("/tmp/conduit-ipc-%d.sock", time.Now().UnixNano())
 	stop := startStubRuntime(t, socketPath)
