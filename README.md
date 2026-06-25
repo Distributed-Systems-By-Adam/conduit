@@ -95,7 +95,7 @@ Prefix filenames with numbers when order matters — `001-auth.ts` always runs b
 |---|---|
 | `ctx.request` | Read-only inbound snapshot: `method`, `path`, `headers`, `query`, `body` |
 | `ctx.response` | Outbound builder: `setStatus(code)`, `setHeader(name, value)`, `setBody(body)` |
-| `ctx.user` | Identity set by auth plugins; readable by later plugins |
+| `ctx.user` | Identity set by auth plugins. Like other committed context writes (`user`, `state`, `response`), it is readable by other hooks/plugins after commit. |
 | `ctx.state` | Per-request store shared across hooks: `get(key)`, `set(key, value)`, `has(key)` |
 | `ctx.log` | Structured logging: `info`, `warn`, `error` |
 | `ctx.reject(status, message)` | Stop the pipeline and return an HTTP error |
