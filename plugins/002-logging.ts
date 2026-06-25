@@ -20,6 +20,8 @@ import type { GatewayContext, PluginPolicy } from "../runtime/shared/types.ts";
 const STARTED_AT_MS = "startedAtMs";
 
 export const policy: PluginPolicy = {
+  // Explicit even though this is also the default for missing policy.
+  // Keeping it here makes write scope obvious in code review/history.
   writes: ["state", "response"],
 };
 
