@@ -7,7 +7,11 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createLoadContext } from "../context/index.ts";
-import type { GatewayContext } from "../shared/types.ts";
+import type {
+  GatewayContext,
+  PluginPolicy,
+  WritableSection,
+} from "../shared/types.ts";
 
 const numericPrefixPattern = /^(\d+)-.+\.ts$/;
 
@@ -17,6 +21,15 @@ const ALLOWED_HOOK_KEYS = new Set([
   "afterResponse",
   "onError",
 ]);
+
+const WRITABLE_SECTIONS = new Set<WritableSection>([
+  "request",
+  "response",
+  "state",
+  "user",
+]);
+
+const DEFAULT_POLICY_WRITES: WritableSection[] = ["state", "response"];
 
 export interface PluginModule {
   onLoad?: (ctx: GatewayContext) => void | Promise<void>;
@@ -37,6 +50,7 @@ export interface LoadedPlugin {
   id: string;
   filename: string;
   module: PluginModule;
+  policy: PluginPolicy;
 }
 
 interface PluginSortKey {
@@ -55,10 +69,12 @@ export async function loadPlugins(pluginsDir: string): Promise<LoadedPlugin[]> {
     const absolutePath = join(pluginsDir, filename);
     const imported = await import(pathToFileURL(absolutePath).href);
     const pluginModule = validatePluginModule(filename, imported.default);
+    const policy = resolvePluginPolicy(filename, imported.policy);
     loaded.push({
       id: filename.replace(/\.ts$/, ""),
       filename,
       module: pluginModule,
+      policy,
     });
   }
 
@@ -119,6 +135,65 @@ function assertHooksAreCallable(
       );
     }
   }
+}
+
+function resolvePluginPolicy(
+  filename: string,
+  policyExport: unknown,
+): PluginPolicy {
+  if (policyExport === undefined) {
+    console.log(
+      `plugin "${filename}" has no policy; defaulting to state+response only`,
+    );
+    return { writes: [...DEFAULT_POLICY_WRITES] };
+  }
+
+  return validatePluginPolicy(filename, policyExport);
+}
+
+function validatePluginPolicy(
+  filename: string,
+  policyExport: unknown,
+): PluginPolicy {
+  if (!isPluginObject(policyExport)) {
+    throw new PluginValidationError(
+      filename,
+      "policy export must be an object",
+    );
+  }
+
+  const writes = policyExport.writes;
+  if (!Array.isArray(writes)) {
+    throw new PluginValidationError(
+      filename,
+      "policy.writes must be an array",
+    );
+  }
+
+  if (writes.length === 0) {
+    throw new PluginValidationError(
+      filename,
+      "policy.writes must not be empty",
+    );
+  }
+
+  const validatedWrites: WritableSection[] = [];
+  for (const section of writes) {
+    if (!isWritableSection(section)) {
+      throw new PluginValidationError(
+        filename,
+        `policy.writes contains invalid section: ${String(section)}`,
+      );
+    }
+    validatedWrites.push(section);
+  }
+
+  return { writes: validatedWrites };
+}
+
+function isWritableSection(value: unknown): value is WritableSection {
+  return typeof value === "string" &&
+    WRITABLE_SECTIONS.has(value as WritableSection);
 }
 
 async function listPluginFiles(pluginsDir: string): Promise<string[]> {

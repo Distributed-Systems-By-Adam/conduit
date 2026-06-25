@@ -88,9 +88,33 @@ export interface ForwardInfo {
   target: string;
 }
 
+// Context sections a plugin may mutate via ctxPatch. 
+export type WritableSection = "request" | "response" | "state" | "user";
+
+// Declared write permissions loaded from a plugin's `policy` export.
+export interface PluginPolicy {
+  writes: WritableSection[];
+}
+
+export type PatchViolationAction = "strip" | "reject";
+
+export type PatchViolationReason =
+  | "undeclared_write"
+  | "invariant_failed"
+  | "safety_reject";
+
+// Structured ACL or invariant violation emitted with a hook result.
+export interface PatchViolation {
+  pluginId: string;
+  section: WritableSection;
+  action: PatchViolationAction;
+  reason: PatchViolationReason;
+}
+
 export interface HookOutput {
   action: HookAction;
   ctxPatch?: ContextSnapshot;
+  violations?: PatchViolation[];
   reject?: RejectInfo;
   forward?: ForwardInfo;
 }

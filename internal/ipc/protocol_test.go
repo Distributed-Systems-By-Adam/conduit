@@ -67,6 +67,41 @@ func TestDecodeHookOutput(t *testing.T) {
 	}
 }
 
+func TestDecodeHookOutputViolations(t *testing.T) {
+	payload := []byte(`{
+		"action": "modify",
+		"ctxPatch": {"state": {"ok": true}},
+		"violations": [{
+			"pluginId": "001-auth",
+			"section": "user",
+			"action": "strip",
+			"reason": "undeclared_write"
+		}]
+	}`)
+
+	output, err := DecodeHookOutput(payload)
+	if err != nil {
+		t.Fatalf("DecodeHookOutput() error = %v", err)
+	}
+
+	if len(output.Violations) != 1 {
+		t.Fatalf("Violations len = %d, want 1", len(output.Violations))
+	}
+	violation := output.Violations[0]
+	if violation.PluginID != "001-auth" {
+		t.Errorf("PluginID = %q, want 001-auth", violation.PluginID)
+	}
+	if violation.Section != SectionUser {
+		t.Errorf("Section = %q, want user", violation.Section)
+	}
+	if violation.Action != ViolationActionStrip {
+		t.Errorf("Action = %q, want strip", violation.Action)
+	}
+	if violation.Reason != ReasonUndeclaredWrite {
+		t.Errorf("Reason = %q, want undeclared_write", violation.Reason)
+	}
+}
+
 func TestClientRoundTripWithStubRuntime(t *testing.T) {
 	socketPath := fmt.Sprintf("/tmp/conduit-ipc-%d.sock", time.Now().UnixNano())
 	stop := startStubRuntime(t, socketPath)
