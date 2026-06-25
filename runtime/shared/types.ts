@@ -38,7 +38,13 @@ export interface ResponseBuilder {
   setBody(body: unknown): ResponseBuilder;
 }
 
-/** Per-request key/value bag shared across hooks. */
+/**
+ * Per-request key/value bag shared across hooks.
+ *
+ * **Committed-read / staged-write:** `get` and `has` reflect values committed
+ * before this hook started. `set` stages a write for patch emission after the
+ * hook returns — same-hook `get` after `set` still returns the committed value.
+ */
 export interface StateStore {
   get<T = unknown>(key: string): T | undefined;
   set(key: string, value: unknown): void;
@@ -46,12 +52,21 @@ export interface StateStore {
 }
 
 /**
- * Hook-facing context. The request snapshot is frozen; mutations flow through
- * the response builder and state store rather than direct property assignment.
+ * Hook-facing context.
+ *
+ * **Committed-read / staged-write execution contract:** within a single hook,
+ * all reads reflect the context as committed before this hook started. All
+ * writes are proposals that take effect only after the hook returns and the
+ * gateway commits the patch. A plugin cannot observe its own uncommitted writes.
+ *
+ * - `request` is frozen read-only input
+ * - `user` reads show committed identity; assignment stages a user patch
+ * - `response` and `state` stage writes via their builder/store APIs
  */
 export interface GatewayContext {
   request?: Readonly<Record<string, unknown>>;
   response?: ResponseBuilder;
+  /** Committed identity on read; assignment stages a user patch for commit. */
   user?: Record<string, unknown>;
   state?: StateStore;
   config?: Record<string, unknown>;

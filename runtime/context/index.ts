@@ -2,16 +2,17 @@
  * Hook context factory.
  *
  * Wraps serialized snapshots into the plugin-facing GatewayContext API and
- * converts mutated context state back into a serializable snapshot.
+ * converts staged writes back into a serializable snapshot for patch emission.
  */
 import type { ContextSnapshot, GatewayContext } from "../shared/types.ts";
 import {
+  createLoadStateStore,
   createResponseBuilder,
   createStateStore,
   toBackingData,
 } from "./adapters.ts";
 import { createLogger } from "../infra/logger.ts";
-import { freezeRequest } from "./object-utils.ts";
+import { asRecord, freezeRequest } from "./object-utils.ts";
 import {
   createForward,
   createReject,
@@ -19,52 +20,62 @@ import {
   RejectSignal,
 } from "./signals.ts";
 import { createServices } from "./services.ts";
+import { deepClone } from "../patch/patch.ts";
+import { createWriteStage, mergeStagedSnapshot } from "./staged.ts";
+import { getStagedInternals, STAGED_INTERNALS } from "./staged-internals.ts";
 
 export { ForwardSignal, RejectSignal };
 
 /**
  * Builds the plugin-facing GatewayContext from a snapshot.
  *
- * Converts an immutable execution snapshot into the runtime API exposed to
- * plugins, enforcing mutability boundaries and injecting runtime utilities.
- *
- * - request: frozen read-only input
- * - response: mutable builder for output diff
- * - state: mutable cross-hook store
- * - log/services: runtime-only (not part of snapshot diff)
- * - reject/forward: control-flow signals (thrown)
+ * **Committed-read / staged-write:** within a single hook, all reads reflect
+ * the context as committed before this hook started. All writes are proposals
+ * that take effect only after the hook returns and the gateway commits the patch.
  */
 export function createHookContext(snapshot: ContextSnapshot): GatewayContext {
-  return {
-    request: freezeRequest(snapshot.request),
-    response: createResponseBuilder(snapshot.response),
-    state: createStateStore(snapshot.state),
-    user: snapshot.user,
-    config: snapshot.config ?? {},
-    traceId: snapshot.traceId,
+  const readView = deepClone(snapshot);
+  const writeStage = createWriteStage(asRecord(readView.response));
+
+  const ctx: GatewayContext & Record<symbol, unknown> = {
+    request: freezeRequest(readView.request),
+    response: createResponseBuilder(readView.response, writeStage),
+    state: createStateStore(readView.state, writeStage),
+    config: readView.config ?? {},
+    traceId: readView.traceId,
     log: createLogger(snapshot.traceId),
     services: createServices(),
     reject: createReject(),
     forward: createForward(),
   };
+
+  Object.defineProperty(ctx, "user", {
+    enumerable: true,
+    configurable: true,
+    get(): Record<string, unknown> | undefined {
+      return readView.user;
+    },
+    set(value: Record<string, unknown> | undefined): void {
+      writeStage.userWritten = true;
+      writeStage.user = value;
+    },
+  });
+
+  ctx[STAGED_INTERNALS] = { readView, writeStage };
+  return ctx;
 }
 
 /**
  * Builds the plugin-facing GatewayContext for onLoad hooks.
  *
- * Called once per plugin load cycle with no active request, so only startup
- * utilities are exposed. All plugins share the same context instance.
- *
- * - state: mutable store for load-time initialization data
- * - config: gateway config snapshot (empty by default)
- * - log/services: runtime-only helpers for setup work
- * - reject/forward: present for API parity but unused during onLoad
+ * onLoad runs outside the request patch pipeline; state mutations are local
+ * to startup and do not use staged-write semantics.
  */
 export function createLoadContext(
   config: Record<string, unknown> = {},
 ): GatewayContext {
   return {
-    state: createStateStore({}),
+    state: createLoadStateStore(),
     config,
     log: createLogger(),
     services: createServices(),
@@ -74,17 +85,16 @@ export function createLoadContext(
 }
 
 /**
- * Converts a hook-time GatewayContext back into a plain snapshot.
+ * Converts a hook-time GatewayContext into a plain snapshot for patch diffing.
  *
- * Unwraps runtime adapters so patch computation can diff only controlled
- * mutations against the pre-hook baseline.
- *
- * - request: passed through as plain data (already frozen at hook entry)
- * - response/state: backing records extracted from builder/store adapters
- * - user/config/traceId: passed through unchanged
- * - log/services/reject/forward: omitted (not part of the wire snapshot)
+ * Merges committed readView with staged writes. Runtime-only helpers are omitted.
  */
 export function toContextSnapshot(ctx: GatewayContext): ContextSnapshot {
+  const staged = getStagedInternals(ctx);
+  if (staged) {
+    return mergeStagedSnapshot(staged.readView, staged.writeStage);
+  }
+
   return {
     request: ctx.request as Record<string, unknown> | undefined,
     response: toBackingData(ctx.response),

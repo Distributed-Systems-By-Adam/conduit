@@ -106,6 +106,74 @@ Prefix filenames with numbers when order matters — `001-auth.ts` always runs b
 >
 > When a request has a `traceId`, all runtime and plugin logs are prefixed with `[trace:<id>]` for easy CLI filtering.
 
+### Committed-read / staged-write semantics
+
+Within a single hook, **reads always reflect the context as committed before that hook started**. **Writes are proposals** — they appear in `ctxPatch` after the hook returns and the gateway commits the patch. A plugin cannot observe its own uncommitted writes.
+
+| Author assumption (wrong) | Actual guarantee |
+|---|---|
+| "If I can write it, I can read it back in the same hook" | **No** — use a local variable for same-hook reuse |
+| "My mutation is live for the rest of this hook" | **No** — live only after commit; the next hook sees it |
+| "I can branch on what I just assigned to `ctx.user`" | **No** — branch sees pre-hook committed `user` |
+
+**Correct pattern** — stash in a local when you need a value later in the same hook:
+
+```typescript
+const userId = ctx.user?.id;
+ctx.state!.set("userId", userId);
+
+// Wrong: read-after-write in the same hook
+ctx.state!.set("k", 1);
+ctx.state!.get("k"); // still the pre-commit value — use a local instead
+```
+
+Cross-hook reads are unchanged: plugin B sees plugin A's writes after A's patch is committed.
+
+### Plugin write policy (`policy` export)
+
+Each plugin may export a `policy` object declaring which context sections it may mutate:
+
+```typescript
+import type { PluginPolicy } from "../runtime/shared/types.ts";
+
+export const policy: PluginPolicy = {
+  writes: ["user", "state", "response"],
+};
+```
+
+| Section | Typical use |
+|---|---|
+| `user` | Identity set during auth (`beforeRequest` only) |
+| `state` | Per-request data shared across hooks |
+| `response` | Status, headers, body (`afterResponse`) |
+| `request` | Rare — request is frozen; omit unless you have a declared need |
+
+**Scoped deny-default:** plugins without a `policy` export may write only `state` and `response`. Undeclared sections are stripped from the patch with a structured violation event. Declare `user` explicitly when your auth plugin sets `ctx.user`.
+
+### Patch policy (`patchPolicy`)
+
+Gateway behavior when a plugin patch violates ACL or structural invariants:
+
+```json
+{
+  "patchPolicy": "strip",
+  "routes": [
+    {
+      "path": "/api/*",
+      "upstream": "http://localhost:3001",
+      "patchPolicy": "strict"
+    }
+  ]
+}
+```
+
+| Value | Behavior |
+|---|---|
+| `"strip"` *(default)* | Strip undeclared writes; block patches that fail structural invariants (`request` mutation, `user` in `afterResponse`, duplicate `response.status`) |
+| `"strict"` | Reject the request (`403`) on any violation |
+
+**Role split:** the Deno runtime is the **sole ACL engine** — it filters patches against each plugin's declared `policy`. The Go gateway runs a safety re-check and **pre-commit invariant preview** before applying the patch; it does not re-interpret plugin policy (no split-brain ACL).
+
 ### Folder layout
 
 Keep plugin **entry files** at the top level of `./plugins`. Use subfolders for shared helpers.
@@ -461,6 +529,8 @@ export default {
 ```bash
 go test ./...
 deno test runtime/patch/patch_test.ts
+deno test runtime/core/executor_acl_test.ts
+deno test runtime/context/context_semantics_test.ts
 ```
 
 ---

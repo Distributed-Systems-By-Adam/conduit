@@ -1,12 +1,16 @@
 /**
  * Example: route-based control flow with reject + forward.
  */
-import type { GatewayContext } from "../runtime/shared/types.ts";
+import type { GatewayContext, PluginPolicy } from "../runtime/shared/types.ts";
 
 const BLOCKED_PREFIX = "/internal";
 const FORWARD_PREFIX = "/beta";
 const FORWARD_TARGET = "http://upstream:3001";
 const FORBIDDEN_STATUS = 403;
+
+export const policy: PluginPolicy = {
+  writes: ["state", "response"],
+};
 
 function readPath(ctx: GatewayContext): string {
   const path = ctx.request?.path;

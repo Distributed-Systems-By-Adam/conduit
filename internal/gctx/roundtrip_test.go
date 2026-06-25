@@ -34,7 +34,7 @@ func TestMutationRoundTripThroughPlugin(t *testing.T) {
 	}
 
 	socketPath := filepath.Join("/tmp", fmt.Sprintf("conduit-rt-%d.sock", time.Now().UnixNano()))
-	runtimeEntry := filepath.Join(rootDir, "runtime", "main.ts")
+	runtimeEntry := filepath.Join(rootDir, "runtime", "core", "main.ts")
 	stop := startDenoRuntime(t, denoPath, runtimeEntry, socketPath, pluginsDir)
 	defer stop()
 
@@ -141,7 +141,7 @@ func startDenoRuntime(
 	_ = os.Remove(socketPath)
 
 	socketDir := filepath.Dir(socketPath)
-	projectRoot := filepath.Join(filepath.Dir(runtimeEntry), "..")
+	projectRoot := filepath.Join(filepath.Dir(runtimeEntry), "..", "..")
 	cmd := exec.Command(
 		denoPath,
 		"run",

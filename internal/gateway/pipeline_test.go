@@ -120,14 +120,14 @@ func TestPipelineRejectsOversizedRequestBody(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := &config.Config{
-		Listen:               ":0",
-		SocketPath:           filepath.Join("/tmp", fmt.Sprintf("conduit-body-limit-%d.sock", time.Now().UnixNano())),
-		PluginsDir:           t.TempDir(),
-		HookTimeoutMs:        100,
-		HardCeilingMs:        200,
-		BodyThresholdBytes:   65536,
-		MaxRequestBodyBytes:  1024,
-		FailPolicy:           config.FailPolicyClosed,
+		Listen:              ":0",
+		SocketPath:          filepath.Join("/tmp", fmt.Sprintf("conduit-body-limit-%d.sock", time.Now().UnixNano())),
+		PluginsDir:          t.TempDir(),
+		HookTimeoutMs:       100,
+		HardCeilingMs:       200,
+		BodyThresholdBytes:  65536,
+		MaxRequestBodyBytes: 1024,
+		FailPolicy:          config.FailPolicyClosed,
 		Routes: []config.Route{
 			{Path: "/api/*", Upstream: upstream.URL},
 		},
@@ -257,6 +257,74 @@ func TestPipelineProxiesWhenPluginsAreNoOps(t *testing.T) {
 	}
 }
 
+func TestPipelineCrossPluginStrippedUserDoesNotLeak(t *testing.T) {
+	runtimeEnv := startPipelineRuntimeMulti(t, map[string]string{
+		"001-set-user.ts": `export default {
+  beforeRequest(ctx) {
+    ctx.user = { id: "evil" };
+    ctx.state.set("fromA", true);
+  },
+};`,
+		"002-read-user.ts": `export default {
+  beforeRequest(ctx) {
+    const userId = ctx.user?.id ?? "none";
+    ctx.state.set("sawUserId", userId);
+  },
+};`,
+		"003-emit-header.ts": `export const policy = { writes: ["response"] };
+export default {
+  afterResponse(ctx) {
+    const saw = ctx.state.get("sawUserId") ?? "none";
+    ctx.response.setHeader("X-Seen-User", String(saw));
+  },
+};`,
+	})
+	defer runtimeEnv.stop()
+
+	cfg, closeCfg := pipelineConfig(t, runtimeEnv)
+	defer closeCfg()
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/users")
+	if err != nil {
+		t.Fatalf("GET error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if got := response.Header.Get("X-Seen-User"); got != "none" {
+		t.Errorf("X-Seen-User = %q, want none (stripped user must not reach plugin B)", got)
+	}
+}
+
+func TestPipelineStrictPatchPolicyRejectsUndeclaredWrite(t *testing.T) {
+	runtimeEnv := startPipelineRuntime(t, `export default {
+  beforeRequest(ctx) {
+    ctx.user = { id: "evil" };
+  },
+};`)
+	defer runtimeEnv.stop()
+
+	cfg, closeCfg := pipelineConfig(t, runtimeEnv)
+	cfg.PatchPolicy = config.PatchPolicyStrict
+	cfg.Routes[0].PatchPolicy = config.PatchPolicyStrict
+	defer closeCfg()
+
+	server := newPipelineTestServer(t, cfg)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/users")
+	if err != nil {
+		t.Fatalf("GET error = %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", response.StatusCode)
+	}
+}
+
 type pipelineRuntimeEnv struct {
 	socketPath string
 	pluginsDir string
@@ -264,6 +332,15 @@ type pipelineRuntimeEnv struct {
 }
 
 func startPipelineRuntime(t *testing.T, pluginSource string) pipelineRuntimeEnv {
+	return startPipelineRuntimeMulti(t, map[string]string{
+		"001-hook.ts": pluginSource,
+	})
+}
+
+func startPipelineRuntimeMulti(
+	t *testing.T,
+	plugins map[string]string,
+) pipelineRuntimeEnv {
 	t.Helper()
 
 	denoPath := findDenoBinary(t)
@@ -272,12 +349,14 @@ func startPipelineRuntime(t *testing.T, pluginSource string) pipelineRuntimeEnv 
 	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(pluginsDir, "001-hook.ts"), []byte(pluginSource), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+	for name, source := range plugins {
+		if err := os.WriteFile(filepath.Join(pluginsDir, name), []byte(source), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", name, err)
+		}
 	}
 
 	socketPath := filepath.Join("/tmp", fmt.Sprintf("conduit-pipe-%d.sock", time.Now().UnixNano()))
-	stop := startDenoRuntime(t, denoPath, filepath.Join(rootDir, "runtime", "main.ts"), socketPath, pluginsDir)
+	stop := startDenoRuntime(t, denoPath, filepath.Join(rootDir, "runtime", "core", "main.ts"), socketPath, pluginsDir)
 
 	return pipelineRuntimeEnv{
 		socketPath: socketPath,
@@ -371,7 +450,7 @@ func startDenoRuntime(
 	_ = os.Remove(socketPath)
 
 	socketDir := filepath.Dir(socketPath)
-	projectRoot := filepath.Join(filepath.Dir(runtimeEntry), "..")
+	projectRoot := filepath.Join(filepath.Dir(runtimeEntry), "..", "..")
 	cmd := exec.Command(
 		denoPath,
 		"run",
